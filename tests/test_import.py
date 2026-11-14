@@ -231,3 +231,19 @@ def test_a_source_that_cannot_be_read_stops_before_anything_is_written(house, ca
     assert dbsafe.sha256_file(house["live"]) == before
     assert leftovers(house, "backup") == []
     assert "cannot be read" in capsys.readouterr().out
+
+
+def test_compaction_boundaries_are_shown_and_a_missed_summary_is_named(house, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_BOUNDARIES", "3,1")
+    assert run(house, "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "compaction boundaries: 3 counted, 1 not counted" in out
+    assert "1 compaction boundary(ies) had no summary SAVESELF could recognize" in out
+
+
+def test_no_note_when_every_boundary_counted(house, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_BOUNDARIES", "2,0")
+    assert run(house, "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "compaction boundaries: 2 counted, 0 not counted" in out
+    assert "had no summary" not in out

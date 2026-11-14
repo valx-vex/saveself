@@ -84,6 +84,37 @@ recs4 = [
 ]
 (d / f"{sid4}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in recs4), encoding="utf-8")
 
+# A fifth transcript, compacted by hand under a compaction mod that rebuilds the summary
+# without Claude Code's flag (its first line is the mod's header). Claude Code writes the
+# last kept answer again after the summary with its old date, and the /compact records,
+# dated before the boundary, after it: the replay must still start with the summary.
+sid6 = "cccccccc-dddd-eeee-ffff-000000000000"
+def r6(t, uuid, ts, msg=None, **extra):
+    out = {"type": t, "uuid": uuid, "parentUuid": None, "timestamp": f"2026-10-05T10:{ts}Z",
+           "sessionId": sid6, "isSidechain": False, "cwd": "/tmp/synthetic", **extra}
+    if msg is not None:
+        out["message"] = msg
+    return out
+recs6 = [
+    r6("user", "m1", "00:02.489", {"role": "user", "content": "SYNTH the word of the day is groovy"}),
+    r6("assistant", "m2", "00:03.694", {"role": "assistant", "id": "msg_kept", "model": "synthetic",
+                                        "content": [{"type": "text", "text": "SYNTH noted, groovy"}]}),
+    r6("system", "m3", "00:13.440", subtype="compact_boundary", content="Conversation compacted",
+       compactMetadata={"trigger": "manual", "preTokens": 1000}),
+    r6("user", "m4", "00:13.467", {"role": "user", "content":
+        "[Compaction \u00e0 d\u00e9couvert \u00b7 synthetic mod \u00b7 2026-10-05T10:00:13Z \u00b7 manual]\n"
+        "This session is being continued from a previous conversation. SYNTH summary: the word is groovy."}),
+    r6("assistant", "m5", "00:03.694", {"role": "assistant", "id": "msg_kept", "model": "synthetic",
+                                        "content": [{"type": "text", "text": "SYNTH noted, groovy"}]}),
+    r6("user", "m6", "00:06.213", {"role": "user", "content": "<local-command-caveat>SYNTH caveat</local-command-caveat>"}, isMeta=True),
+    r6("user", "m7", "00:06.213", {"role": "user", "content": "<command-name>/compact</command-name>"}),
+    r6("user", "m8", "00:13.572", {"role": "user", "content": "<local-command-stdout>SYNTH compacted</local-command-stdout>"}),
+    r6("user", "m9", "00:15.043", {"role": "user", "content": "SYNTH what was the word?"}),
+    r6("assistant", "m10", "00:16.765", {"role": "assistant", "id": "msg_new", "model": "synthetic",
+                                         "content": [{"type": "text", "text": "SYNTH groovy"}]}),
+]
+(d / f"{sid6}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in recs6), encoding="utf-8")
+
 # What Claude Code keeps beside a conversation: a subagent transcript, and a workflow
 # journal (a run log, not a conversation).
 sub = d / sid3 / "subagents"
@@ -98,4 +129,4 @@ journal = [{"type": "launched"},
            {"type": "started", "agentId": "synth2", "key": "k1", "label": "SYNTH", "phase": "SYNTH"},
            {"type": "result", "agentId": "synth2", "key": "k1", "result": "SYNTH"}]
 (sub / "workflows" / "wf_synth" / "journal.jsonl").write_text("".join(json.dumps(x) + "\n" for x in journal), encoding="utf-8")
-print("world ready: 6 files (4 conversations, 1 subagent, 1 workflow journal)")
+print("world ready: 7 files (5 conversations, 1 subagent, 1 workflow journal)")

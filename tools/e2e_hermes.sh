@@ -10,10 +10,10 @@ WORLD="$(mktemp -d "${TMPDIR:-/tmp}/saveself-e2e.XXXXXX")"
 export HOME="$WORLD/home" HERMES_HOME="$WORLD/home/.hermes" PYTHONDONTWRITEBYTECODE=1
 mkdir -p "$HERMES_HOME"; cd "$WORLD"
 step() { printf '\n== %s\n' "$*"; }
-# The world holds 4 conversations, 1 subagent transcript and 1 workflow journal. By default
-# only the conversations become sessions: 4. With --include-subagents, the subagent too: 5.
+# The world holds 5 conversations, 1 subagent transcript and 1 workflow journal. By default
+# only the conversations become sessions: 5. With --include-subagents, the subagent too: 6.
 # A journal never does.
-EXPECTED=${SAVESELF_E2E_SESSIONS:-4}
+EXPECTED=${SAVESELF_E2E_SESSIONS:-5}
 resumable() { "$HERMES_PY" "$HERE/e2e_check_world.py" "$HERMES_HOME" 2>&1 | grep -c '^resume '; }
 fail() { printf 'E2E FAILED: %s (world kept at %s)\n' "$*" "$WORLD"; exit 1; }
 step "install and enable"; "$HERMES_BIN" plugins install "$SRC" >/dev/null 2>&1 || fail "install"
@@ -21,7 +21,9 @@ step "install and enable"; "$HERMES_BIN" plugins install "$SRC" >/dev/null 2>&1 
 step "world"; "$HERMES_PY" "$HERE/e2e_make_world.py" "$HERMES_HOME" "$WORLD/cc/projects" || fail "world"
 step "doctor"; "$HERMES_BIN" saveself doctor --source "$WORLD/cc/projects" || fail "doctor"
 step "dry run"; before=$(shasum -a 256 "$HERMES_HOME/state.db" | cut -d' ' -f1)
-"$HERMES_BIN" saveself import --source "$WORLD/cc/projects" --dry-run || fail "dry run"
+out=$("$HERMES_BIN" saveself import --source "$WORLD/cc/projects" --dry-run 2>&1) || { printf '%s\n' "$out"; fail "dry run"; }
+printf '%s\n' "$out"
+printf '%s' "$out" | grep -q "compaction boundaries: 2 counted, 0 not counted" || fail "the two compactions (Claude Code's flag, the mod's header) were not both counted"
 [ "$(shasum -a 256 "$HERMES_HOME/state.db" | cut -d' ' -f1)" = "$before" ] || fail "dry run changed the live store"
 step "import"; "$HERMES_BIN" saveself import --source "$WORLD/cc/projects" || fail "import"
 step "fresh process"; out=$("$HERMES_PY" "$HERE/e2e_check_world.py" "$HERMES_HOME" 2>&1) || fail "check"
@@ -30,6 +32,7 @@ printf '%s' "$out" | grep -q "journal_mode was delete" && fail "Hermes had to sw
 [ "$(printf '%s' "$out" | grep -c '^resume ')" = "$EXPECTED" ] || fail "expected $EXPECTED imported sessions"
 printf '%s' "$out" | grep -E '^rows ' | grep -v 'active_system 0$' && fail "a system row is active in an imported session"
 printf '%s' "$out" | grep -q "integrity: ok" || fail "integrity"
+printf '%s' "$out" | grep -E "^first session_20261005_" | grep -q "'\[Compaction" || fail "the session compacted under the mod does not replay from its summary"
 step "re-import"; after=$(shasum -a 256 "$HERMES_HOME/state.db" | cut -d' ' -f1)
 "$HERMES_BIN" saveself import --source "$WORLD/cc/projects" | tail -2
 [ "$(shasum -a 256 "$HERMES_HOME/state.db" | cut -d' ' -f1)" = "$after" ] || fail "re-import changed the live store"

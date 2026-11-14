@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- A compaction summary rebuilt by a compaction mod (no Claude Code flag, a `[Compaction à découvert …]` header line) is recognized. Records the harness wrote between a boundary and its summary (hook output, a subagent's record, a lone tool reply) no longer hide it.
+- The import says how many compactions it counted, and names those whose summary it could not recognize.
+- Messages are stored and replayed in the order of the transcript file, not sorted by date: the replay of a compacted session starts with its summary again.
+- A line of a transcript that is not a JSON object is skipped and counted, instead of failing the whole file. An unreadable `--source` is refused. `--limit` counts only the transcripts it imports.
+
 ## 0.1.0
 
 First release.

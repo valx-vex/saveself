@@ -103,17 +103,41 @@ Mapping summary:
     system record of the file are stored ``active = 0, compacted = 1``,
     exactly what native compaction (``archive_and_compact``) leaves behind
     — still searchable, not replayed. A boundary counts only when its
-    summary follows it (a ``user`` record with ``isCompactSummary: true``,
-    before any other boundary): a marker without its summary — the file
-    was read while the session compacted, the compaction failed — replaced
-    nothing in the model's context, and is not a boundary; the last one
-    that has its summary is used, or none. A summary that says nothing is
-    no summary: the record must give a user row that has words (empty or
-    blank content, tool results only: the marker before it stays a marker
-    without its summary). A summary that is in the file and could not be
-    converted does make its boundary count — the model resumed from it —
-    and the replay then starts with the opener. Rows from the boundary on
-    stay active, starting with the summary record — except a tool reply
+    summary follows it, before any other boundary: a marker without its
+    summary — the file was read while the session compacted, the
+    compaction failed — replaced nothing in the model's context, and is
+    not a boundary; the last one that has its summary is used, or none.
+    The summary is a ``user`` record with ``isCompactSummary: true``, or,
+    without the flag (the compaction mod rebuilds the record and does not
+    set it), the first ``user`` record after the boundary that speaks,
+    when its text starts with the header the mod writes: a whole first
+    line in square brackets that opens with ``[Compaction à découvert``
+    (the text is a string, or the first text block of a list; what is
+    blank before it and at the end of that line is not looked at). Three
+    kinds of ``user`` record are passed over in that search, and are
+    never the summary by their text: one with ``isMeta: true`` (the
+    harness wrote it), one whose ``isSidechain`` is not the boundary's (a
+    sub-agent's record in a main transcript), one without a word (the
+    reply of a tool alone). The opening Claude Code gives a summary
+    (``This session is being continued``) makes none without the flag:
+    no writer is known to leave it bare on an unflagged record, and a
+    person can type or paste it. The parent link is not looked at. A
+    first ``user`` record that speaks and is no summary is an ordinary
+    message: when no flagged summary follows it either, the boundary
+    does not count, nothing is compacted, and one warning line names the
+    file and the boundary. Every ``compact_boundary`` record of an
+    imported file is counted, in one of two counts
+    (``boundaries_counted`` and ``boundaries_not_counted`` per file,
+    their ``_total`` for the run): a boundary that does not count is in
+    the report whether or not it gave a warning line (nothing followed
+    it, no summary was recognized, its summary said nothing). A summary
+    that says nothing is no summary: the
+    record must give a user row that has words (empty or blank content,
+    tool results only: the marker before it stays a marker without its
+    summary). A summary that is in the file and could not be converted
+    does make its boundary count — the model resumed from it — and the
+    replay then starts with the opener. Rows from the boundary on stay
+    active, starting with the summary record — except a tool reply
     whose call sits before the boundary (the session was compacted while
     the tool ran): it is stored with the old conversation, next to its
     call, not replayed as an orphan (unless a replayed row has made a call
@@ -170,10 +194,21 @@ Mapping summary:
     there, and what came before is still stored and searchable. A file
     without a conversation row is no session at all (see above): it gets
     no opener.
-  * Messages are inserted in true chronological order (by origin
-    timestamp, file-line order as a stable tiebreaker) because Hermes
-    replay is row-insertion order (``ORDER BY id``), not stored timestamp
-    order (recon §2.2).
+  * Rows are stored in the order of the lines of the transcript, every
+    one of them (the conversation that is replayed, the compacted one,
+    the harness rows), because Hermes replay is row-insertion order
+    (``ORDER BY id``), not stored timestamp order (recon §2.2). The dates
+    of a transcript do not say the order: Claude Code writes the last
+    message it kept again after the summary of a compaction, with the
+    date it had; the records of ``/compact`` are dated before the
+    boundary and written after its summary; a summary can be dated
+    before its own boundary; and outside any compaction a record is now
+    and then dated before the one written before it. Stored by date, the
+    kept message went before the summary, and the replay started with an
+    assistant row. An assistant turn made of several records sits at the
+    line of its first record. No date is rewritten: each row keeps the
+    timestamp of its record (a turn, that of its first record), and the
+    session is dated by the earliest and the latest of them.
   * In the replayed conversation, tool replies follow their call. The
     rows right after an assistant row with tool calls are the replies to
     those calls, one each: a provider refuses anything else, and a
@@ -335,11 +370,12 @@ ANNOTATION_TYPES = {"system", "attachment", "queue-operation"}
 QUEUED_MESSAGE_ATTACHMENT_TYPE = "queued_command"
 
 # Pure session-level bookkeeping/state records (recon §4.2): no `uuid`/
-# `timestamp` of their own, so they cannot be placed in a chronological
-# message stream at all. Not converted to rows, but every occurrence is
+# `timestamp` of their own, so there is no date to store a row with, and
+# they are no message. Not converted to rows, but every occurrence is
 # counted in the per-file report so nothing vanishes silently
 # ("zero-loss": rien n'est jeté; tout au plus marqué / compté).
 BOOKKEEPING_TYPES = {"last-prompt", "mode", "permission-mode", "bridge-session", "file-history-snapshot"}
+NON_OBJECT_RECORD_TYPE = "non-object"
 
 # Where a stored row comes from: a user/assistant record (tool-result rows
 # included), or an annotation record written by the harness around the
@@ -351,6 +387,15 @@ KIND_HARNESS = "harness"
 # What sits before the LAST one that is followed by its summary had left
 # the model's context (see _is_compact_summary).
 COMPACT_BOUNDARY_SUBTYPE = "compact_boundary"
+# How the text of a summary starts when its record carries no
+# ``isCompactSummary``: the header the compaction mod writes before the
+# opening Claude Code gives a summary. Nothing after « découvert »: the
+# header is ``[Compaction à découvert · mod du Sénéchal · <iso> · manual]``
+# in the mod's v0.1 and ``[Compaction à découvert v0.2 · <iso> · auto]`` in
+# its v0.2. It is a whole line, closed by its bracket (see
+# _starts_with_the_mod_header). That opening of Claude Code's (``This
+# session is being continued``) is not here: see _is_compact_summary.
+COMPACT_SUMMARY_HEADER_OPENING = "[Compaction à découvert"
 
 # The user row stored just before the first replayed row when that row is
 # not a user row (the transcript starts with an answer; its first user
@@ -636,8 +681,11 @@ def _content_blocks(content: Any) -> Optional[List[Any]]:
     """Return a record's ``message.content`` as a list of content blocks, or
     None when its shape is not one this importer knows.
 
-    No content gives no block; a plain string is one text block (none when
-    the string is empty); a list is the block list itself.
+    No content gives no block; a plain string is one text block except
+    when the string is empty; a list is the block list itself. Consequently,
+    an empty string gives no row, while a whitespace-only string gives one
+    blank row: it is kept for fidelity but stored inactive because it has
+    nothing a provider can replay.
     """
     if content is None:
         return []
@@ -842,25 +890,26 @@ def _add_record_to_turn(
     answered_call_ids: set,
 ) -> List[Dict[str, Any]]:
     """Add one assistant record to the turn *turn_key* in *turns* (created
-    at this record's timestamp and source line if it is the first of its
-    key), and return the tool_result drafts the record carried, if any.
-    The key is the record's ``message.id`` and whether it is a sidechain
-    record: a sub-agent's record never joins an answer of the main
-    conversation.
+    at this record's source line, with its timestamp, if it is the first
+    of its key), and return the tool_result drafts the record carried, if
+    any. The key is the record's ``message.id`` and whether it is a
+    sidechain record: a sub-agent's record never joins an answer of the
+    main conversation.
 
     The turn becomes ONE primary row once the whole file is read
     (``_primary_draft``): the way Hermes stores a turn, and the way a
     provider wants it back. The timestamp is parsed before anything is
     touched, so a record that cannot be converted leaves its turn intact.
 
-    Why the row sits where the FIRST record of the turn sat, when records
-    of the same id may come after a tool result. A model produces every
-    block of one assistant message before any tool runs: when the message
-    ends, no result exists yet. The records of one ``message.id`` that
-    Claude Code writes after a tool result are therefore not something
-    the model said after seeing that result. They are further tool calls
-    of the same message, written as each tool is started. The whole
-    message was said at its first record; its replies come after it.
+    Why the row sits where the FIRST record of the turn sat (at its line:
+    the dates place no row), when records of the same id may come after a
+    tool result. A model produces every block of one assistant message
+    before any tool runs: when the message ends, no result exists yet.
+    The records of one ``message.id`` that Claude Code writes after a
+    tool result are therefore not something the model said after seeing
+    that result. They are further tool calls of the same message, written
+    as each tool is started. The whole message was said at its first
+    record; its replies come after it.
     Measured on a real 35-day transcript: 1,155 turns have a tool result
     between their first and their last record, and the assistant blocks
     written after it are 1,784 ``tool_use`` blocks and not one text
@@ -971,7 +1020,7 @@ def _queued_message_drafts(record: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The conversation drafts of an ``attachment`` record that delivered
     queued words in the middle of a turn (``attachment.type ==
     "queued_command"``), or an empty list when *record* is not one, says
-    nothing, or has no timestamp to be placed by — it is then converted as
+    nothing, or has no timestamp to date its rows — it is then converted as
     the harness record it otherwise is (``_annotation_record_to_draft``).
 
     ``attachment.prompt`` is what was said: a string, or a list of content
@@ -1054,10 +1103,92 @@ def _replace_media_blocks(
 
 # ── Compaction boundaries ──────────────────────────────────────────────
 
-def _is_compact_summary(record: Dict[str, Any]) -> bool:
-    """True for the record Claude Code writes after a ``compact_boundary``
-    to carry the summary the model resumed with: a ``user`` record with
-    ``isCompactSummary: true``.
+def _texts_of_user_record(record: Dict[str, Any]) -> List[str]:
+    """The texts a ``user`` record holds, in order: its ``message.content``
+    when that is a string, the text of each of its text blocks when it is
+    a list. Nothing else is text here: a tool result, an image, a content
+    of another shape give none."""
+    message = record.get("message")
+    if not isinstance(message, dict):
+        return []
+    content = message.get("content")
+    if isinstance(content, str):
+        return [content]
+    if isinstance(content, list):
+        return [
+            block["text"]
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
+        ]
+    return []
+
+
+def _speaks_after_boundary(record: Dict[str, Any], *, boundary_is_sidechain: bool) -> bool:
+    """True for a ``user`` record that can hold the place of the first one
+    that speaks after a ``compact_boundary``: the only place where a
+    record without ``isCompactSummary`` can be the summary (see
+    ``_is_compact_summary``). Passed over, whatever their text:
+
+      * a record with ``isMeta: true``: the harness wrote it in the
+        person's place (what a hook fed back, the caveat of a local
+        command);
+      * a record whose ``isSidechain`` is not that of the boundary record
+        (*boundary_is_sidechain*): a sub-agent's record in a main
+        transcript is not of the conversation that was compacted. In a
+        sub-agent's own transcript the boundary carries the flag too, and
+        its records are not passed over;
+      * a record without a word, none of its texts having any
+        (``_has_words``): the reply of a tool alone, blank text.
+
+    Written between a boundary and its summary, any of them used to take
+    that place: the summary the mod rebuilt was then an ordinary message,
+    and the whole conversation was replayed. They are passed over for
+    this only: each is stored, and replayed or not, as it is anywhere.
+    """
+    if record.get("isMeta") is True:
+        return False
+    if _is_sidechain(record) != boundary_is_sidechain:
+        return False
+    return any(_has_words(text) for text in _texts_of_user_record(record))
+
+
+def _starts_with_the_mod_header(text: str) -> bool:
+    """True when *text* starts with the header the compaction mod writes
+    before a summary: its first line, what is blank before it and at its
+    end put aside, opens with ``COMPACT_SUMMARY_HEADER_OPENING`` and ends
+    with ``]``. A line that goes on after the bracket is a person quoting
+    the header before their own words."""
+    first_line = text.lstrip().split("\n", 1)[0].rstrip()
+    return first_line.startswith(COMPACT_SUMMARY_HEADER_OPENING) and first_line.endswith("]")
+
+
+def _is_compact_summary(record: Dict[str, Any], *, first_to_speak_after_boundary: bool) -> bool:
+    """True for the record written after a ``compact_boundary`` to carry
+    the summary the model resumed with. It is a ``user`` record, and:
+
+      * it carries ``isCompactSummary: true``: the record Claude Code
+        writes, wherever it sits between its boundary and the next; or
+      * it carries no flag, it is the first ``user`` record after the
+        boundary that speaks (*first_to_speak_after_boundary*, see
+        ``_speaks_after_boundary``), and its text starts with the header
+        of the compaction mod (``_starts_with_the_mod_header``): the
+        record the mod rebuilds. The text is ``message.content`` when it
+        is a string, the first text block when it is a list. A later
+        record that starts the same way is a person quoting those words.
+
+    Without the flag, that header is the only sign. The opening Claude
+    Code gives a summary (``This session is being continued``) is not
+    one: Claude Code flags the record it writes and the mod puts its
+    header before that opening, so no writer is known to leave it bare on
+    an unflagged record, while a person can type or paste it as the first
+    message after a compaction that failed. Taken for a summary, that
+    message would have the whole conversation stored as compacted without
+    a word. A summary that is missed is not silent: its boundary is
+    counted in the report (``boundaries_not_counted``) and named in a
+    warning line.
+
+    The parent link is not looked at: the summaries Claude Code writes do
+    not always point at their boundary.
 
     A boundary counts only when this record follows it, before any other
     boundary, and says something (``_summary_makes_its_boundary_count``).
@@ -1066,7 +1197,14 @@ def _is_compact_summary(record: Dict[str, Any]) -> bool:
     context: taken for a boundary, it would store the whole conversation
     as compacted and leave nothing to replay.
     """
-    return record.get("type") == "user" and record.get("isCompactSummary") is True
+    if record.get("type") != "user":
+        return False
+    if record.get("isCompactSummary") is True:
+        return True
+    if not first_to_speak_after_boundary:
+        return False
+    texts = _texts_of_user_record(record)
+    return bool(texts) and _starts_with_the_mod_header(texts[0])
 
 
 def _summary_makes_its_boundary_count(drafts: Optional[List[Dict[str, Any]]]) -> bool:
@@ -1107,6 +1245,29 @@ def _turns_rejoined(
     return before
 
 
+def _warn_of_boundary_without_summary(
+    path: Path, boundary_line: int, ordinary_first_user_line: Optional[int]
+) -> None:
+    """One warning line for a marker that turned out not to be a boundary
+    although a ``user`` record that speaks followed it (see
+    ``_speaks_after_boundary``): that record was not recognized as its
+    summary (*ordinary_first_user_line*: a person's message, or a summary
+    written in a way this importer does not know) and no flagged summary
+    came after it. Nothing before the marker is compacted. The path of
+    the transcript and line numbers only, never content. A marker no such
+    record followed, or whose summary said nothing, gives no line: it is
+    in the report all the same (``boundaries_not_counted``)."""
+    if ordinary_first_user_line is None:
+        return
+    logger.warning(
+        "frontière sans résumé reconnu in %s: compact_boundary line %d, "
+        "first user record line %d kept as ordinary",
+        path,
+        boundary_line,
+        ordinary_first_user_line,
+    )
+
+
 # ── Per-file parsing ───────────────────────────────────────────────────
 
 def parse_transcript_file(path: Path) -> Dict[str, Any]:
@@ -1114,17 +1275,25 @@ def parse_transcript_file(path: Path) -> Dict[str, Any]:
     is opened for reading only, never written/locked/moved).
 
     Returns a dict with:
-      - message_drafts: ordered list of append_message-ready dicts. Each
-        also carries two keys that are not columns: ``source_line`` (the
-        file line of the record it comes from — for an assistant turn, of
-        its first record) and ``source_kind`` (``KIND_CONVERSATION`` or
-        ``KIND_HARNESS``).
+      - message_drafts: list of append_message-ready dicts, in the order
+        of the lines of the file (never by date: see the module
+        docstring), the rows of one record in the order they were made.
+        Each also carries two keys that are not columns: ``source_line``
+        (the file line of the record it comes from — for an assistant
+        turn, of its first record) and ``source_kind``
+        (``KIND_CONVERSATION`` or ``KIND_HARNESS``).
       - last_compact_boundary_line: the file line of the LAST ``system``
         record with ``subtype == "compact_boundary"`` whose summary follows
         it and makes it count (see ``_is_compact_summary`` and
         ``_summary_makes_its_boundary_count``), or None.
+      - boundaries_counted, boundaries_not_counted: how many of the
+        file's ``compact_boundary`` records count that way, and how many
+        do not (nothing follows the marker, no summary is recognized
+        after it, its summary says nothing). Every such record is in one
+        of the two.
       - original_session_id: the transcript's own uuid (filename stem)
-      - record_type_counts: {type: count} across every JSONL line seen
+      - record_type_counts: {type: count} across every JSONL line seen;
+        valid JSON values that are not objects use ``"non-object"``
       - conversation_records_failed: how many records of the
         conversation — ``user`` and ``assistant`` records, queued
         messages — raised while being converted. They are counted in
@@ -1134,9 +1303,10 @@ def parse_transcript_file(path: Path) -> Dict[str, Any]:
       - skipped_bookkeeping: {type: count} for BOOKKEEPING_TYPES records
       - conversion_errors: {record_type: count} for records whose own
         ``type`` was recognized but whose content raised while being
-        converted (e.g. an unparseable timestamp) — the record is skipped
-        rather than aborting the whole file, and never logged/reported by
-        its content (only its type name and location).
+        converted (e.g. an unparseable timestamp), plus ``"non-object"``
+        for a valid JSON line that is not a record object — the line is
+        skipped rather than aborting the whole file, and never
+        logged/reported by its content (only its type name and location).
       - media_blocks_replaced: how many base64 media blocks (images,
         documents) were replaced by a pointer sentence in the records that
         became rows (see ``_replace_media_blocks``).
@@ -1148,11 +1318,14 @@ def parse_transcript_file(path: Path) -> Dict[str, Any]:
     parse_errors = 0
     media_blocks_replaced = 0
     last_compact_boundary_line: Optional[int] = None
-    # (timestamp, file_line_no, source_kind, from a sidechain record, draft)
-    # — sorted by (timestamp, line_no) so same-timestamp siblings (e.g. a
-    # tool_result and its sibling primary row from one record) keep their
-    # source order rather than an arbitrary/unstable tiebreak.
-    staged: List[Tuple[float, int, str, bool, Dict[str, Any]]] = []
+    boundaries_counted = 0
+    boundaries_not_counted = 0
+    # (file_line_no, source_kind, from a sidechain record, draft). Put in
+    # the order of the lines once the file is read (an assistant turn is
+    # staged last, with the line of its first record); the sort is stable,
+    # so the rows of one record (a tool_result and its sibling primary
+    # row) keep the order they were staged in.
+    staged: List[Tuple[int, str, bool, Dict[str, Any]]] = []
     # How many user/assistant records the file holds, by whether they are
     # sidechain records. A file that holds both kinds is a main transcript
     # with a sub-agent's records inside (see the end of this function).
@@ -1171,6 +1344,17 @@ def parse_transcript_file(path: Path) -> Dict[str, Any]:
     # _turns_rejoined).
     waiting_boundary_line: Optional[int] = None
     turns_before_waiting_boundary: Dict[Any, Dict[str, Any]] = {}
+    # The first ``user`` record that speaks after the boundary that waits
+    # (see _speaks_after_boundary, which needs to know whether the
+    # boundary record is a sidechain one): whether it has been met
+    # (without the flag, only that one can be the summary, see
+    # _is_compact_summary), and its line when it was not the summary
+    # (named in the warning if the boundary never counts). A flagged
+    # summary closes that place too, whatever it says: the boundary has
+    # its summary record, and no other is looked for by its text.
+    waiting_boundary_is_sidechain = False
+    first_speaker_met_after_waiting_boundary = False
+    ordinary_first_user_line: Optional[int] = None
     # The ids named by the tool results read since the last boundary that
     # counts: text written under a ``message.id`` after a result of one of
     # that turn's calls starts a new row (see _add_record_to_turn).
@@ -1186,6 +1370,19 @@ def parse_transcript_file(path: Path) -> Dict[str, Any]:
             except json.JSONDecodeError:
                 parse_errors += 1
                 continue
+            if not isinstance(record, dict):
+                record_type_counts[NON_OBJECT_RECORD_TYPE] = (
+                    record_type_counts.get(NON_OBJECT_RECORD_TYPE, 0) + 1
+                )
+                conversion_errors[NON_OBJECT_RECORD_TYPE] = (
+                    conversion_errors.get(NON_OBJECT_RECORD_TYPE, 0) + 1
+                )
+                logger.warning(
+                    "Skipping non-object JSON value at %s:%d. Record content is never logged.",
+                    path,
+                    line_no,
+                )
+                continue
 
             rtype = record.get("type", "unknown")
             record_type_counts[rtype] = record_type_counts.get(rtype, 0) + 1
@@ -1195,13 +1392,27 @@ def parse_transcript_file(path: Path) -> Dict[str, Any]:
                     # The marker before this one never got its summary: it
                     # was not a boundary, and cut no turn.
                     turns = _turns_rejoined(turns_before_waiting_boundary, turns)
+                    boundaries_not_counted += 1
+                    _warn_of_boundary_without_summary(path, waiting_boundary_line, ordinary_first_user_line)
                 waiting_boundary_line = line_no
+                waiting_boundary_is_sidechain = _is_sidechain(record)
                 turns_before_waiting_boundary = turns
                 turns = {}
+                first_speaker_met_after_waiting_boundary = False
+                ordinary_first_user_line = None
             # The summary of the boundary that waits, when this record is
             # it. Whether it makes that boundary count is known once the
             # record is converted (below).
-            is_summary = waiting_boundary_line is not None and _is_compact_summary(record)
+            is_summary = False
+            if waiting_boundary_line is not None and rtype == "user":
+                first_to_speak = not first_speaker_met_after_waiting_boundary and _speaks_after_boundary(
+                    record, boundary_is_sidechain=waiting_boundary_is_sidechain
+                )
+                is_summary = _is_compact_summary(record, first_to_speak_after_boundary=first_to_speak)
+                if first_to_speak and not is_summary:
+                    ordinary_first_user_line = line_no
+                if first_to_speak or is_summary:
+                    first_speaker_met_after_waiting_boundary = True
 
             # Media blocks go before the record is converted; they are
             # counted once it is.
@@ -1240,6 +1451,7 @@ def parse_transcript_file(path: Path) -> Dict[str, Any]:
                 if is_summary and _summary_makes_its_boundary_count(line_drafts):
                     # Lines are read in order: the last assignment wins.
                     last_compact_boundary_line = waiting_boundary_line
+                    boundaries_counted += 1
                     # Merged into a turn from before the boundary, the records
                     # of a turn that follows it would be stored with the old
                     # conversation, and never replayed.
@@ -1257,7 +1469,7 @@ def parse_transcript_file(path: Path) -> Dict[str, Any]:
                     if draft.get("role") == "tool" and (call_id := _usable_id(draft.get("tool_call_id")))
                 )
                 for draft in line_drafts:
-                    staged.append((draft["timestamp"], line_no, KIND_CONVERSATION, sidechain, draft))
+                    staged.append((line_no, KIND_CONVERSATION, sidechain, draft))
                 media_blocks_replaced += media_blocks_here
             elif rtype in ANNOTATION_TYPES:
                 try:
@@ -1277,9 +1489,9 @@ def parse_transcript_file(path: Path) -> Dict[str, Any]:
                     )
                     continue
                 for queued_draft in queued_drafts:
-                    staged.append((queued_draft["timestamp"], line_no, KIND_CONVERSATION, sidechain, queued_draft))
+                    staged.append((line_no, KIND_CONVERSATION, sidechain, queued_draft))
                 if draft is not None:
-                    staged.append((draft["timestamp"], line_no, KIND_HARNESS, sidechain, draft))
+                    staged.append((line_no, KIND_HARNESS, sidechain, draft))
                 if queued_drafts or draft is not None:
                     media_blocks_replaced += media_blocks_here
             elif rtype in BOOKKEEPING_TYPES:
@@ -1293,13 +1505,15 @@ def parse_transcript_file(path: Path) -> Dict[str, Any]:
     if waiting_boundary_line is not None:
         # The last marker of the file has no summary after it.
         turns = _turns_rejoined(turns_before_waiting_boundary, turns)
+        boundaries_not_counted += 1
+        _warn_of_boundary_without_summary(path, waiting_boundary_line, ordinary_first_user_line)
 
-    # Each assistant turn is one primary row, placed where its first record
-    # sat (timestamp and source line).
+    # Each assistant turn is one primary row, placed at the line of its
+    # first record, with the date of that record.
     for turn in [*closed_turns, *turns.values()]:
         primary = _primary_draft(turn["role"], turn["timestamp"], turn["parts"])
         if primary is not None:
-            staged.append((turn["timestamp"], turn["line_no"], KIND_CONVERSATION, turn["sidechain"], primary))
+            staged.append((turn["line_no"], KIND_CONVERSATION, turn["sidechain"], primary))
 
     # Side conversations stay out of a main conversation. Old Claude Code
     # versions wrote the records of a sub-agent inside the main transcript,
@@ -1310,9 +1524,14 @@ def parse_transcript_file(path: Path) -> Dict[str, Any]:
     # conversation.
     sidechain_is_harness = bool(conversation_records[False] and conversation_records[True])
 
-    staged.sort(key=lambda item: (item[0], item[1]))
+    # The order of the file, for every row. Never the dates: they do not
+    # say the order (a message kept by a compaction is written again after
+    # the summary with the date it had), and the rows are replayed in the
+    # order they are stored. The replies of tool calls are placed behind
+    # their calls later, on this order (_replies_follow_their_calls).
+    staged.sort(key=lambda item: item[0])
     message_drafts: List[Dict[str, Any]] = []
-    for _, line_no, source_kind, sidechain, draft in staged:
+    for line_no, source_kind, sidechain, draft in staged:
         draft["source_line"] = line_no
         draft["source_kind"] = KIND_HARNESS if sidechain and sidechain_is_harness else source_kind
         message_drafts.append(draft)
@@ -1320,6 +1539,8 @@ def parse_transcript_file(path: Path) -> Dict[str, Any]:
     return {
         "message_drafts": message_drafts,
         "last_compact_boundary_line": last_compact_boundary_line,
+        "boundaries_counted": boundaries_counted,
+        "boundaries_not_counted": boundaries_not_counted,
         "original_session_id": original_session_id,
         "record_type_counts": record_type_counts,
         "conversation_records_failed": conversation_records_failed,
@@ -1673,12 +1894,15 @@ def _replies_follow_their_calls(
     when the file is read.
 
       * The reply to a call is the tool row that names it: the first one
-        after the call, else one stored before it (rows are stored by date,
-        and a clock set back dates a result before its call). Each reply is
-        stored right after its call, the replies of one row in the order
-        they had. Every other row keeps its place among the others: the
-        rows that sat between a call and its last reply are thereby stored
-        after that reply.
+        after the call, else one stored before it. Rows are stored in the
+        order of the file, so that one is a result written before its
+        call: nothing Claude Code is known to write, and still the reply
+        when a file holds it. (A result DATED before its call, by a clock
+        set back, is written after it and is stored there: the dates
+        place no row.) Each reply is stored right after its call, the
+        replies of one row in the order they had. Every other row keeps
+        its place among the others: the rows that sat between a call and
+        its last reply are thereby stored after that reply.
       * A call that no tool row names gets a reply row made for it
         (``SYNTHETIC_TOOL_REPLY``, the call's id, the timestamp and source
         line of the call's row), stored after the real replies of its row.
@@ -1696,7 +1920,7 @@ def _replies_follow_their_calls(
 
     A row is counted as moved when it is stored after a row that came after
     it in *placed*: the rows that waited behind a reply, and a reply that
-    was dated before its call.
+    was written before its call.
     """
     before_any: List[Tuple[Dict[str, Any], str]] = []
     behind: Dict[int, List[Tuple[Dict[str, Any], str]]] = {}
@@ -2214,13 +2438,21 @@ def import_one_transcript(db: SessionDB, path: Path, import_run_id: str) -> Dict
         # nothing to send back, stored the same way: the three counts
         # always add up to messages_inserted.
         "rows_harness_inactive": len(never_replayed_row_ids),
+        # Every ``compact_boundary`` record of the file is in one of the
+        # two. Counted: its summary followed it and made it count (the
+        # replay starts at the last of them). Not counted: nothing
+        # followed the marker, no summary was recognized after it, or
+        # its summary said nothing; such a marker compacted nothing, and
+        # only some of them give a warning line.
+        "boundaries_counted": parsed["boundaries_counted"],
+        "boundaries_not_counted": parsed["boundaries_not_counted"],
         # 1 when the replayed conversation did not start with a user row,
         # or held no row at all, and the opener was stored for that (it
         # is one of the active rows).
         "synthetic_openers_added": synthetic_openers_added,
         # In the replayed conversation: the rows stored after a row that
         # came after them (they sat between a call and its reply, or were a
-        # reply dated before its call), and the reply rows made for calls
+        # reply written before its call), and the reply rows made for calls
         # whose result is nowhere in the transcript (they are active rows).
         "rows_moved_after_tool_replies": rows_moved_after_tool_replies,
         "synthetic_tool_replies_added": synthetic_tool_replies_added,
@@ -2424,12 +2656,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--source", default=None,
         help=(
             "Claude Code projects dir, read-only (default ~/.claude/projects). "
-            "It must be an existing directory: exit 2 otherwise."
+            "It must be an existing readable directory: exit 2 otherwise."
         ),
     )
     p.add_argument(
         "--limit", type=int, default=None,
-        help="Import only the first N transcript files (for staged dry-runs).",
+        help=(
+            "Import only the first N eligible transcript files (for staged dry-runs); "
+            "sub-agent transcripts skipped by default do not count."
+        ),
     )
     p.add_argument(
         "--include-subagents", dest="include_subagents", action="store_true",
@@ -2486,6 +2721,8 @@ def summarize_results(
         "rows_active_total": sum(r.get("rows_active", 0) for r in imported),
         "rows_compacted_total": sum(r.get("rows_compacted", 0) for r in imported),
         "rows_harness_inactive_total": sum(r.get("rows_harness_inactive", 0) for r in imported),
+        "boundaries_counted_total": sum(r.get("boundaries_counted", 0) for r in imported),
+        "boundaries_not_counted_total": sum(r.get("boundaries_not_counted", 0) for r in imported),
         "synthetic_openers_added_total": sum(r.get("synthetic_openers_added", 0) for r in imported),
         "rows_moved_after_tool_replies_total": sum(r.get("rows_moved_after_tool_replies", 0) for r in imported),
         "synthetic_tool_replies_added_total": sum(r.get("synthetic_tool_replies_added", 0) for r in imported),
@@ -2595,6 +2832,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             file=sys.stderr,
         )
         return 2
+    if not os.access(source_dir, os.R_OK | os.X_OK):
+        # pathlib's recursive glob silently looks like an empty directory
+        # when the root cannot be listed. Refuse that false success before
+        # the store is opened or a report is written.
+        print(
+            f"[CANNOT IMPORT] the source {source_dir} cannot be read. No transcript was read, "
+            "the store was not opened and nothing was imported.",
+            file=sys.stderr,
+        )
+        return 2
     # Canonicalize up front (absolute vs relative --source of the same
     # directory must be the same run, not two) — discover_transcripts
     # also resolves each individual file for defense in depth, but
@@ -2603,7 +2850,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     source_dir = source_dir.resolve()
     import_run_id = args.import_run_id or default_import_run_id()
 
-    transcript_files = discover_transcripts(source_dir, limit=args.limit)
+    # Apply --limit while dispatching rather than while discovering: a
+    # sub-agent transcript skipped by policy is reported, but must not use
+    # one of the N import slots.
+    transcript_files = discover_transcripts(source_dir)
 
     try:
         db = SessionDB(db_path=target_db.expanduser())
@@ -2620,12 +2870,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     try:
         results: List[Dict[str, Any]] = []
+        limited_transcripts_seen = 0
         for path in transcript_files:
+            skipped_subagent = is_subagent_transcript(path, source_dir) and not args.include_subagents
+            if not skipped_subagent and args.limit is not None and limited_transcripts_seen >= args.limit:
+                break
             try:
-                if is_subagent_transcript(path, source_dir) and not args.include_subagents:
+                if skipped_subagent:
                     # From the path alone: the file is not opened.
                     result = skip_one_subagent_transcript(path)
                 else:
+                    limited_transcripts_seen += 1
                     result = import_one_transcript(db, path, import_run_id)
             except Exception as exc:  # noqa: BLE001 - one bad file must not abort the run
                 # Content-safe by construction: NEVER interpolate str(exc)

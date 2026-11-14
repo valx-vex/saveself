@@ -70,7 +70,7 @@ The store as it was is moved aside first, untouched, even if it is missing or br
 ## Good to know
 
 - **Imported sessions are archived.** They stay out of Hermes's default session list. Resume them by id or by title (`[CC] <project>/<id> <date>`). Leave them archived: resuming does not need it, and Hermes may clean up sessions it considers empty.
-- **Only what you had in front of you is replayed.** When Claude Code compacted a session, the summary and what follows are what the model gets back; everything before is kept and searchable, but not replayed.
+- **Only what you had in front of you is replayed, in the order you had it.** When Claude Code compacted a session, the summary and what follows are what the model gets back; everything before is kept and searchable, but not replayed. A summary rebuilt by a compaction mod, without Claude Code's own flag, is recognized by its header line (`[Compaction à découvert …]`). The import tells you how many compactions it counted, and names those whose summary it could not recognize: the conversation before them is then replayed too, and nothing is lost. Messages are replayed in the order of the transcript file, never sorted by their dates, which Claude Code does not always write in order; every message keeps its own date.
 - **The harness stays out of the conversation.** Claude Code's own records (system prompt snapshots, token reminders, hook output, queue bookkeeping) are kept with their dates and stay searchable, but they are never sent back to a model. Messages you typed while Claude was still working are yours: they are replayed where they arrived. Your Hermes's own system prompt is the one in charge when you resume.
 - **Re-running is safe.** A transcript that is already imported is skipped. When nothing is new, the store is not touched. A conversation you went on with after its import is not imported again yet: SAVESELF names it and leaves its session as it was.
 - **Thinking is kept as text.** Claude's thinking is stored with its turn, and never sent back as a signed block: a signature belongs to the conversation it was made in. It is not part of the full-text search.
@@ -90,7 +90,6 @@ The store as it was is moved aside first, untouched, even if it is missing or br
 
 - ChatGPT exports.
 - Updating an imported session with what was said after its import.
-- A transcript with a line that is not a JSON object fails as a whole (see above); the readable lines should be imported on their own.
 - Importing while Hermes is running (through the gateway's own import verb).
 - Windows, the Desktop app's bundled install, and Termux: untested.
 

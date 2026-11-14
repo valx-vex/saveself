@@ -21,5 +21,7 @@ if {"active", "compacted"} <= cols:
         inact = c.execute("SELECT COUNT(*) FROM messages WHERE session_id=? AND active=0 AND compacted=0", (sid,)).fetchone()[0]
         sysact = c.execute("SELECT COUNT(*) FROM messages WHERE session_id=? AND active=1 AND role='system'", (sid,)).fetchone()[0]
         print("rows", sid, "active", a, "compacted", comp, "harness_inactive", inact, "active_system", sysact)
+        first = c.execute("SELECT substr(content, 1, 24) FROM messages WHERE session_id=? AND active=1 ORDER BY id LIMIT 1", (sid,)).fetchone()
+        print("first", sid, repr(first[0] if first else None))
 print("integrity:", c.execute("PRAGMA integrity_check").fetchone()[0])
 print("state_meta keys:", sorted(k for (k,) in c.execute("SELECT key FROM state_meta")) if c.execute("SELECT name FROM sqlite_master WHERE name='state_meta'").fetchone() else "none")

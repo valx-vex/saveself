@@ -67,7 +67,10 @@ if os.environ.get("FAKE_TOUCH_LIVE"):
     live.commit()
     live.close()
 summary = {"files": results, "messages_inserted_total": 3 * len([r for r in results if r["status"] == "imported"]),
-           "sessions_skipped_already_imported": len([r for r in results if r["status"].startswith("skipped_already")])}
+           "sessions_skipped_already_imported": len([r for r in results if r["status"].startswith("skipped_already")]),
+           # The real one counts compaction boundaries since 0.1.1. FAKE_BOUNDARIES="counted,not_counted".
+           "boundaries_counted_total": int(os.environ.get("FAKE_BOUNDARIES", "0,0").split(",")[0]),
+           "boundaries_not_counted_total": int(os.environ.get("FAKE_BOUNDARIES", "0,0").split(",")[1])}
 if a.dry_run_report:
     Path(a.dry_run_report).write_text(json.dumps(summary))
 print(json.dumps(summary))

@@ -291,6 +291,14 @@ def cmd_import(args: argparse.Namespace) -> int:
     if changed:
         say("NOTE", f"{changed} transcript(s) grew after their import (a conversation you went on with) and "
                     "were not imported again: SAVESELF does not update an imported session yet. Report: " + str(report))
+    if "boundaries_counted_total" in summary or "boundaries_not_counted_total" in summary:
+        counted = summary.get("boundaries_counted_total", 0)
+        not_counted = summary.get("boundaries_not_counted_total", 0)
+        say("OK", f"compaction boundaries: {counted} counted, {not_counted} not counted")
+        if not_counted:
+            say("NOTE", f"{not_counted} compaction boundary(ies) had no summary SAVESELF could recognize: "
+                        "the conversation before them is replayed too, as if no compaction had happened. "
+                        "Nothing is lost. Report: " + str(report))
     if errored:
         say("STOP", f"{len(errored)} transcript(s) could not be imported, so nothing is swapped; the live store was not touched.")
         for item in errored[:20]:
@@ -439,7 +447,7 @@ def add_commands(parser: argparse.ArgumentParser, *, inside_hermes: bool = False
     imp.add_argument("--source", required=True,
                      help="your Claude Code projects folder, read only (usually ~/.claude/projects)")
     imp.add_argument("--dry-run", action="store_true", help="do everything except the final swap")
-    imp.add_argument("--limit", type=int, help="look at only the first N files found (files left out count too)")
+    imp.add_argument("--limit", type=int, help="import only the first N transcripts (subagent files left out do not count)")
     imp.add_argument("--include-subagents", action="store_true",
                      help="also import subagent transcripts, each as its own archived session (left out by default)")
     imp.set_defaults(func=cmd_import)
