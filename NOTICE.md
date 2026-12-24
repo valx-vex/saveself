@@ -4,4 +4,4 @@ SAVESELF is a plugin for **Hermes Agent** (https://github.com/NousResearch/herme
 
 SAVESELF does not include Hermes Agent's source code. At run time it imports Hermes's session store modules from the Hermes installation it is plugged into.
 
-SAVESELF is not affiliated with, endorsed by, or supported by Nous Research.
+SAVESELF is not affiliated with, endorsed by, or supported by Nous Research, OpenAI, Anthropic or Google.

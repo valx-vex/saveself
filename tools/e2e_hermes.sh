@@ -16,7 +16,9 @@ step() { printf '\n== %s\n' "$*"; }
 EXPECTED=${SAVESELF_E2E_SESSIONS:-5}
 resumable() { "$HERMES_PY" "$HERE/e2e_check_world.py" "$HERMES_HOME" 2>&1 | grep -c '^resume '; }
 fail() { printf 'E2E FAILED: %s (world kept at %s)\n' "$*" "$WORLD"; exit 1; }
-step "install and enable"; "$HERMES_BIN" plugins install "$SRC" >/dev/null 2>&1 || fail "install"
+step "install and enable"; "$HERMES_BIN" plugins install "$SRC" >/dev/null 2>&1 \
+  || { echo "this Hermes asks the person before it installs: answering yes"; "$HERMES_BIN" plugins install --force "$SRC" >/dev/null 2>&1; } \
+  || fail "install"
 "$HERMES_BIN" plugins enable saveself >/dev/null 2>&1 || fail "enable"
 step "world"; "$HERMES_PY" "$HERE/e2e_make_world.py" "$HERMES_HOME" "$WORLD/cc/projects" || fail "world"
 step "doctor"; "$HERMES_BIN" saveself doctor --source "$WORLD/cc/projects" || fail "doctor"

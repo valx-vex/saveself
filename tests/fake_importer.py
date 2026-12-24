@@ -46,6 +46,9 @@ for i, f in enumerate(files):
     if os.environ.get("FAKE_IMPORT_ERROR") and i == 0:
         results.append({"path": str(f), "status": "error", "error_type": "ValueError"})
         continue
+    if os.environ.get("FAKE_TOO_LONG") and i == 0:
+        results.append({"path": str(f), "status": "skipped_too_long", "messages_in_it": 12000})
+        continue
     sid = f"imported_{f.stem}"
     if conn.execute("SELECT 1 FROM sessions WHERE id = ?", (sid,)).fetchone():
         status = "skipped_already_imported_changed" if os.environ.get("FAKE_CHANGED") else "skipped_already_imported"

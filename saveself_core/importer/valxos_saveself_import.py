@@ -317,13 +317,13 @@ not found). Its output is a message count and index/role/id lines.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
 import re
 import sqlite3
 import sys
-import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -335,6 +335,11 @@ if str(REPO_ROOT) not in sys.path:
 
 from hermes_constants import get_hermes_home  # noqa: E402
 from hermes_state import SessionDB  # noqa: E402
+
+try:  # Hermes 1.1 and later: sessions live behind a storage interface
+    import persistence_assembly
+except ImportError:
+    persistence_assembly = None
 
 logger = logging.getLogger("valxos_saveself_import")
 
@@ -1574,11 +1579,117 @@ def project_dir_short(project_dir_name: str, max_segments: int = 2) -> str:
     return "-".join(segments[-max_segments:])
 
 
-def generate_hermes_session_id(origin_dt: datetime) -> str:
-    """Mint a fresh Hermes-shaped session id (recon §9's recommendation:
-    imported sessions get a new Hermes-format id; the original Claude Code
-    uuid is preserved only as breadcrumb provenance in model_config)."""
-    return f"session_{origin_dt.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+TITLE_LIMIT = 80  # Hermes takes 100 characters; the rest is room for " #N"
+
+
+def titles_of(source_dir: Path) -> Dict[str, str]:
+    """The titles the conversations had where they come from, by ``<folder>/<file>``, from the index that
+    ``saveself convert`` leaves beside the transcripts; {} when there is none (Claude Code's own folder)."""
+    try:
+        entries = json.loads((source_dir / "outside-the-thread" / "conversations.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    titles: Dict[str, str] = {}
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        title, file, source = entry.get("title") or entry.get("name"), entry.get("file"), entry.get("source")
+        if not all(isinstance(value, str) and value.strip() for value in (title, file, source)):
+            continue
+        words = "".join(ch if ch.isprintable() else " " for ch in _without_lone_surrogates(title)[0]).split()
+        if words:
+            titles[f"-{source}/{file.rsplit('/', 1)[-1]}"] = " ".join(words)[:TITLE_LIMIT].rstrip()
+    return titles
+
+
+def _mark_of(original_path: str) -> str:
+    """Twelve characters that only this transcript has, always the same ones."""
+    return hashlib.sha256(original_path.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+
+
+def generate_hermes_session_id(origin_dt: datetime, original_path: str) -> str:
+    """A Hermes-shaped session id that says which transcript it comes from.
+
+    The breadcrumb in ``model_config`` says it too, but Hermes rewrites
+    ``model_config`` when a session is opened: the id is what stays, so a
+    second import still knows the conversation."""
+    return f"session_{origin_dt.strftime('%Y%m%d_%H%M%S')}_{_mark_of(original_path)}"
+
+
+class ConversationTooLongForThisHermes(Exception):
+    """The store has a limit for one imported session, and this one is over
+    it. Nothing of it was written."""
+
+
+class DeletedInHermes(Exception):
+    """The person deleted this session in Hermes, and Hermes does not take
+    a deleted session back. Nothing was written."""
+
+
+class SessionRefusedByTheStore(Exception):
+    """The store looked at the session and refused it. Nothing of it was
+    written, and the reason it gives is not repeated: it can quote what the
+    conversation holds."""
+
+
+class StorageInterface:
+    """The store of Hermes 1.1 and later, where ``SessionDB`` is a façade
+    without a connection, and leaves in 1.3.
+
+    A session goes in through ``maintenance.import_sessions``, the public
+    way in for a whole session: one write, with the dates, the tool calls,
+    the reasoning, and the rows kept out of the replay. What the importer
+    looks up (was this file imported already, is this title taken) is read
+    on a connection of its own, which cannot write.
+    """
+
+    def __init__(self, db_path: Path) -> None:
+        db_path = Path(db_path)
+        if db_path.name != "state.db":
+            raise ValueError("this version of Hermes opens a file named state.db only")
+        self._handle = persistence_assembly.open_persistence(
+            persistence_assembly.profile_scope(home=db_path.parent), eager=True
+        )
+        self._store = self._handle.__enter__()
+        try:
+            self._conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None)
+            self._conn.row_factory = sqlite3.Row
+        except BaseException:
+            self._handle.__exit__(None, None, None)
+            raise
+
+    def close(self) -> None:
+        self._conn.close()
+        self._handle.__exit__(None, None, None)
+
+    def free_title(self, base_title: str, max_attempts: int = 1000) -> Tuple[Optional[str], int]:
+        """What ``set_title_with_collision_handling`` returns, before the write."""
+        for n in range(1, max_attempts + 1):
+            candidate = base_title if n == 1 else f"{base_title} #{n}"
+            if self._conn.execute("SELECT 1 FROM sessions WHERE title = ?", (candidate,)).fetchone() is None:
+                return candidate, n - 1
+        return None, max_attempts
+
+    def add(self, session: Dict[str, Any]) -> None:
+        """Write *session* whole, or raise with nothing written."""
+        from persistence.housekeeping import maintenance
+
+        size = len(json.dumps(session, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        if (
+            len(session["messages"]) > maintenance.IMPORT_MAX_MESSAGES_PER_SESSION
+            or size > maintenance.IMPORT_MAX_SESSION_BYTES
+        ):
+            raise ConversationTooLongForThisHermes()
+        result = self._store.maintenance.import_sessions([session])
+        if not result.ok and result.errors and all(isinstance(error, str) for error in result.errors):
+            raise DeletedInHermes()  # the one refusal the store gives as a sentence, not as an entry
+        if not result.ok or tuple(result.imported_ids) != (session["id"],):
+            raise SessionRefusedByTheStore()
+
+
+def open_store(db_path: Path) -> Any:
+    """The store at *db_path*, the way the Hermes this runs in opens it."""
+    return SessionDB(db_path=db_path) if persistence_assembly is None else StorageInterface(db_path)
 
 
 def set_title_with_collision_handling(
@@ -1640,6 +1751,9 @@ def lookup_existing_import(db: SessionDB, original_path: str) -> Optional[str]:
         "AND json_extract(COALESCE(model_config, '{}'), '$.original_path') = ? "
         "LIMIT 1",
         (IMPORT_SOURCE, original_path),
+    ).fetchone() or db._conn.execute(  # opened in Hermes since: the breadcrumb is gone, the id is not
+        "SELECT id FROM sessions WHERE id GLOB 'session_*' AND substr(id, -12) = ? LIMIT 1",
+        (_mark_of(original_path),),
     ).fetchone()
     return row["id"] if row else None
 
@@ -1657,6 +1771,12 @@ def _size_at_import(db: SessionDB, hermes_session_id: str) -> Optional[int]:
     ).fetchone()
     size = row["original_size"] if row else None
     return size if isinstance(size, int) else None
+
+
+def _title_of(db: SessionDB, hermes_session_id: str) -> Optional[str]:
+    """The title the session has in Hermes now."""
+    row = db._conn.execute("SELECT title FROM sessions WHERE id = ?", (hermes_session_id,)).fetchone()
+    return row["title"] if row else None
 
 
 # ── Replayable content ─────────────────────────────────────────────────
@@ -2294,6 +2414,7 @@ def _skipped_once_read(db: SessionDB, path: Path, parsed: Dict[str, Any]) -> Opt
             **entry,
             "status": "skipped_already_imported_changed" if changed else "skipped_already_imported",
             "hermes_session_id": existing,
+            "title": _title_of(db, existing),
             "messages_inserted": 0,
         }
     if not _has_conversation_row(parsed) and not parsed["conversation_records_failed"]:
@@ -2324,7 +2445,62 @@ def skip_one_subagent_transcript(path: Path) -> Dict[str, Any]:
     }
 
 
-def import_one_transcript(db: SessionDB, path: Path, import_run_id: str) -> Dict[str, Any]:
+def _write_through_session_db(
+    db: SessionDB, session_id: str, breadcrumb: Dict[str, Any], rows: List[Tuple[Dict[str, Any], Any, str]],
+    live_drafts: List[Dict[str, Any]], dates: Tuple[Any, Any], base_title: str,
+) -> Tuple[Optional[str], int]:
+    """The session, every row, the flags, the dates and the title, in a
+    Hermes older than 1.1: one transaction (see ``_whole_or_not_at_all``).
+    A transcript that fails leaves nothing in the store, and is imported,
+    not skipped, the next time. Returns the title and its collisions."""
+    with _whole_or_not_at_all(db, session_id):
+        db.create_session(session_id=session_id, source=IMPORT_SOURCE, model_config=breadcrumb, system_prompt=None)
+        compacted_row_ids: List[int] = []
+        never_replayed_row_ids: List[int] = []
+        for row, timestamp, place in rows:
+            row_id = db.append_message(session_id=session_id, timestamp=timestamp, **row)
+            if place == PLACE_COMPACTED:
+                compacted_row_ids.append(row_id)
+            elif place == PLACE_NEVER_REPLAYED:
+                never_replayed_row_ids.append(row_id)
+
+        if compacted_row_ids or never_replayed_row_ids:
+            _store_rows_out_of_replay(db, session_id, compacted_row_ids, never_replayed_row_ids, live_drafts)
+
+        db.set_session_archived(session_id, True)
+
+        # The dates of the stored rows, never the time of the import.
+        _store_write(
+            db,
+            lambda conn: conn.execute(
+                "UPDATE sessions SET started_at = ?, ended_at = ? WHERE id = ?", (*dates, session_id)
+            ),
+        )
+        return set_title_with_collision_handling(db, session_id, base_title)
+
+
+def _write_through_the_interface(
+    db: StorageInterface, session_id: str, breadcrumb: Dict[str, Any], rows: List[Tuple[Dict[str, Any], Any, str]],
+    live_drafts: List[Dict[str, Any]], dates: Tuple[Any, Any], base_title: str,
+) -> Tuple[Optional[str], int]:
+    """The same session, the same flags and the same dates, in Hermes 1.1
+    and later. The store counts the replayed rows itself."""
+    out_of_replay = {
+        PLACE_COMPACTED: {"active": 0, "compacted": 1},
+        PLACE_NEVER_REPLAYED: {"active": 0, "compacted": 1 if HARNESS_ROWS_SEARCHABLE else 0},
+    }
+    title, collisions = db.free_title(base_title)
+    db.add({
+        "id": session_id, "source": IMPORT_SOURCE, "model_config": breadcrumb, "title": title,
+        "started_at": dates[0], "ended_at": dates[1], "archived": 1,
+        "messages": [{**row, "timestamp": timestamp, **out_of_replay.get(place, {})} for row, timestamp, place in rows],
+    })
+    return title, collisions
+
+
+def import_one_transcript(
+    db: SessionDB, path: Path, import_run_id: str, own_title: Optional[str] = None
+) -> Dict[str, Any]:
     """Import a single transcript file into *db* (a SessionDB already
     pointed at a non-live copy). Returns a metrics/verdict-only dict — no
     session content is ever included. Raises
@@ -2354,11 +2530,12 @@ def import_one_transcript(db: SessionDB, path: Path, import_run_id: str) -> Dict
     max_ts = max(d["timestamp"] for d in drafts)
     origin_dt = datetime.fromtimestamp(min_ts, tz=timezone.utc)
 
-    hermes_session_id = generate_hermes_session_id(origin_dt)
+    hermes_session_id = generate_hermes_session_id(origin_dt, str(path))
     project_short = project_dir_short(path.parent.name)
     session_id8 = original_session_id[:8]
     date_str = origin_dt.strftime("%Y-%m-%d")
-    base_title = f"[CC] {project_short}/{session_id8} {date_str}"
+    # The title it had is the one its person knows it by. Without one, where it comes from and its day.
+    base_title = own_title or f"[CC] {project_short}/{session_id8} {date_str}"
 
     breadcrumb = {
         "imported_from": "claude_code",
@@ -2369,60 +2546,51 @@ def import_one_transcript(db: SessionDB, path: Path, import_run_id: str) -> Dict
         "import_date": datetime.now(timezone.utc).isoformat(),
     }
 
-    # The session, every row, the flags, the dates and the title: one
-    # transaction (see _whole_or_not_at_all). A transcript that fails leaves
-    # nothing in the store, and is imported, not skipped, the next time.
-    with _whole_or_not_at_all(db, hermes_session_id):
-        db.create_session(
-            session_id=hermes_session_id,
-            source=IMPORT_SOURCE,
-            model_config=breadcrumb,
-            system_prompt=None,
+    # Everything is kept, only the conversation is replayed: each row
+    # goes to exactly one of three places (see _replay_place). The
+    # replayed conversation starts with a user message: when its first
+    # row is not one, a row that says so is stored just before it, and
+    # when nothing is replayed that row is stored last, as the replay.
+    # In what is replayed, the replies to the calls of an assistant row
+    # come right after it, one each (see _replies_follow_their_calls).
+    boundary_line = parsed["last_compact_boundary_line"]
+    placed = _placed_rows(drafts, boundary_line)
+    placed, rows_moved_after_tool_replies, synthetic_tool_replies_added = _replies_follow_their_calls(placed)
+    synthetic_openers_added = _add_synthetic_opener(placed)
+    live_drafts = [draft for draft, place in placed if place not in (PLACE_COMPACTED, PLACE_NEVER_REPLAYED)]
+    rows_compacted = sum(1 for _draft, place in placed if place == PLACE_COMPACTED)
+    rows_never_replayed = sum(1 for _draft, place in placed if place == PLACE_NEVER_REPLAYED)
+    rows = []
+    lone_surrogates_replaced = 0
+    for draft, place in placed:
+        row, replaced = _storable_row(draft)
+        lone_surrogates_replaced += replaced
+        rows.append((row, draft["timestamp"], place))
+
+    write = _write_through_the_interface if isinstance(db, StorageInterface) else _write_through_session_db
+    try:
+        used_title, collisions = write(
+            db, hermes_session_id, breadcrumb, rows, live_drafts, (min_ts, max_ts), base_title
         )
-
-        # Everything is kept, only the conversation is replayed: each row
-        # goes to exactly one of three places (see _replay_place). The
-        # replayed conversation starts with a user message: when its first
-        # row is not one, a row that says so is stored just before it, and
-        # when nothing is replayed that row is stored last, as the replay.
-        # In what is replayed, the replies to the calls of an assistant row
-        # come right after it, one each (see _replies_follow_their_calls).
-        boundary_line = parsed["last_compact_boundary_line"]
-        placed = _placed_rows(drafts, boundary_line)
-        placed, rows_moved_after_tool_replies, synthetic_tool_replies_added = _replies_follow_their_calls(placed)
-        synthetic_openers_added = _add_synthetic_opener(placed)
-        compacted_row_ids: List[int] = []
-        never_replayed_row_ids: List[int] = []
-        live_drafts: List[Dict[str, Any]] = []
-        lone_surrogates_replaced = 0
-        for draft, place in placed:
-            row, replaced = _storable_row(draft)
-            lone_surrogates_replaced += replaced
-            row_id = db.append_message(session_id=hermes_session_id, timestamp=draft["timestamp"], **row)
-            if place == PLACE_COMPACTED:
-                compacted_row_ids.append(row_id)
-            elif place == PLACE_NEVER_REPLAYED:
-                never_replayed_row_ids.append(row_id)
-            else:
-                live_drafts.append(draft)
-
-        if compacted_row_ids or never_replayed_row_ids:
-            _store_rows_out_of_replay(
-                db, hermes_session_id, compacted_row_ids, never_replayed_row_ids, live_drafts
-            )
-
-        db.set_session_archived(hermes_session_id, True)
-
-        # min_ts/max_ts are the dates of the stored rows (see above).
-        _store_write(
-            db,
-            lambda conn: conn.execute(
-                "UPDATE sessions SET started_at = ?, ended_at = ? WHERE id = ?",
-                (min_ts, max_ts, hermes_session_id),
-            ),
-        )
-
-        used_title, collisions = set_title_with_collision_handling(db, hermes_session_id, base_title)
+    except ConversationTooLongForThisHermes:
+        # Not an error of the file, and no reason to leave the others out:
+        # it stays where it is, and it is counted and named.
+        return {
+            "path": str(path),
+            "original_session_id": original_session_id,
+            "status": "skipped_too_long",
+            "messages_inserted": 0,
+            "messages_in_it": len(placed),
+            **_counts_by_record_type(parsed),
+        }
+    except DeletedInHermes:
+        return {
+            "path": str(path),
+            "original_session_id": original_session_id,
+            "status": "skipped_deleted",
+            "messages_inserted": 0,
+            **_counts_by_record_type(parsed),
+        }
 
     return {
         "path": str(path),
@@ -2433,11 +2601,11 @@ def import_one_transcript(db: SessionDB, path: Path, import_run_id: str) -> Dict
         # the reply rows of calls that had none).
         "messages_inserted": len(placed),
         "rows_active": len(live_drafts),
-        "rows_compacted": len(compacted_row_ids),
+        "rows_compacted": rows_compacted,
         # Harness rows, plus the few assistant turns and user rows with
         # nothing to send back, stored the same way: the three counts
         # always add up to messages_inserted.
-        "rows_harness_inactive": len(never_replayed_row_ids),
+        "rows_harness_inactive": rows_never_replayed,
         # Every ``compact_boundary`` record of the file is in one of the
         # two. Counted: its summary followed it and made it count (the
         # replay starts at the last of them). Not counted: nothing
@@ -2716,6 +2884,8 @@ def summarize_results(
         "files_changed_since_import": len(changed),
         "files_skipped_subagent": len(skipped_subagent),
         "files_skipped_no_conversation": len(skipped_no_conversation),
+        "files_skipped_too_long": sum(1 for r in results if r.get("status") == "skipped_too_long"),
+        "files_skipped_deleted": sum(1 for r in results if r.get("status") == "skipped_deleted"),
         "files_errored": len(errored),
         "messages_inserted_total": sum(r.get("messages_inserted", 0) for r in imported),
         "rows_active_total": sum(r.get("rows_active", 0) for r in imported),
@@ -2854,9 +3024,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     # sub-agent transcript skipped by policy is reported, but must not use
     # one of the N import slots.
     transcript_files = discover_transcripts(source_dir)
+    titles = titles_of(source_dir)
 
     try:
-        db = SessionDB(db_path=target_db.expanduser())
+        db = open_store(target_db.expanduser())
     except sqlite3.Error as exc:
         # A --db that exists and is not a SQLite database (a text file, a
         # directory): the run did not start. One line, the type name only,
@@ -2881,7 +3052,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     result = skip_one_subagent_transcript(path)
                 else:
                     limited_transcripts_seen += 1
-                    result = import_one_transcript(db, path, import_run_id)
+                    result = import_one_transcript(
+                        db, path, import_run_id, titles.get(f"{path.parent.name}/{path.name}")
+                    )
             except Exception as exc:  # noqa: BLE001 - one bad file must not abort the run
                 # Content-safe by construction: NEVER interpolate str(exc)
                 # into a log line, stdout, or the JSON report. Exception

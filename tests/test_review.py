@@ -1,6 +1,7 @@
 """Tests written from the adversarial review of 10/11/2026: each one pins a way data could be lost."""
 import os
 import sqlite3
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -57,11 +58,11 @@ def test_a_row_dropped_by_the_engine_stops_the_swap(house, monkeypatch):
 def test_a_holder_appearing_before_the_swap_stops_it(house, monkeypatch):
     calls = []
 
-    def held_on_second_call():
+    def held_on_second_call(path):
         calls.append(1)
-        return [] if len(calls) == 1 else ["PID 9 (hermes)"]
+        return ([], []) if len(calls) == 1 else ([(9, "hermes", "state.db")], [])
 
-    monkeypatch.setattr(hermes, "running_hermes", held_on_second_call)
+    monkeypatch.setattr(hermes, "open_file_holders", held_on_second_call)
     before = dbsafe.sha256_file(house["live"])
     assert run(house) == 2
     assert dbsafe.sha256_file(house["live"]) == before
@@ -179,6 +180,60 @@ def test_the_hermes_holder_scan_is_read_three_ways(monkeypatch, tmp_path, answer
     held, details, method = holders.check(tmp_path / "state.db")
     assert held is expected
     assert method == "Hermes holder scan"
+
+
+def _sans_scan_hermes(monkeypatch):
+    """An older Hermes (or none): the upstream holder scan cannot be imported."""
+    monkeypatch.setitem(sys.modules, "hermes_state_holders", None)
+
+
+def test_without_the_hermes_scan_a_real_holder_is_found_by_its_open_files(monkeypatch, tmp_path):
+    pytest.importorskip("psutil")
+    _sans_scan_hermes(monkeypatch)
+    store = tmp_path / "state.db"
+    make_store(store)
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "import sqlite3,sys,time;c=sqlite3.connect(sys.argv[1]);c.execute('BEGIN IMMEDIATE');"
+         "print('ok',flush=True);time.sleep(30)", str(store)],
+        stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "ok"
+        held, details, method = holders.check(store)
+        assert held is True
+        assert method == "open files"
+        assert any(f"PID {holder.pid} " in d for d in details)
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_without_the_hermes_scan_a_quiet_store_passes_even_with_other_hermes_running(monkeypatch, tmp_path):
+    pytest.importorskip("psutil")
+    _sans_scan_hermes(monkeypatch)
+    monkeypatch.setattr(hermes, "running_hermes", lambda: ["PID 9 (hermes)"])  # another house, elsewhere
+    store = tmp_path / "state.db"
+    make_store(store)
+    held, details, method = holders.check(store)
+    assert held is False
+    assert method == "open files"
+
+
+def test_an_uninspectable_process_that_could_hold_the_store_is_not_a_pass(monkeypatch, tmp_path):
+    _sans_scan_hermes(monkeypatch)
+    monkeypatch.setattr(hermes, "open_file_holders", lambda path: ([], ["python3.11"]))
+    held, details, method = holders.check(tmp_path / "state.db")
+    assert held is None
+    assert method == "open files"
+
+
+def test_without_psutil_the_process_list_still_stands_in(monkeypatch, tmp_path):
+    _sans_scan_hermes(monkeypatch)
+    monkeypatch.setattr(hermes, "open_file_holders", lambda path: None)
+    monkeypatch.setattr(hermes, "running_hermes", lambda: ["PID 9 (hermes)"])
+    held, details, method = holders.check(tmp_path / "state.db")
+    assert held is True
+    assert method == "process list"
 
 
 def test_a_failed_hermes_holder_scan_is_not_a_pass(monkeypatch, tmp_path):

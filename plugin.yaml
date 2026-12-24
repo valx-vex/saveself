@@ -1,4 +1,4 @@
 name: saveself
-version: 0.1.1
-description: Bring your Claude Code conversations home to Hermes, safely, and resume them.
+version: 0.2.0
+description: Bring home the conversations you had with an AI (ChatGPT, Claude, Claude Code, Codex, Gemini CLI), and go on in Hermes.
 author: VALXOS

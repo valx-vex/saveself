@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>SAVESELF</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230c0d12'/%3E%3Cpath d='M7 3h5v9H7z' fill='%23ffb86b'/%3E%3Cpath d='M7 3 4 4.4v9L7 12z' fill='%237ad7ff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="nav">
+  <p class="logo"><span class="mark" aria-hidden="true"></span>VALXOS<span class="ph">/</span>SAVESELF<span class="beta">beta</span></p>
+  <p class="here"><span class="dot"></span>SAVESELF sends nothing anywhere</p>
+  <button id="quit" class="btn btn--quiet" type="button">Quit</button>
+</header>
+
+<main>
+  <section id="bring" aria-labelledby="bring-title" hidden>
+    <p class="eyebrow">Keep their words.</p>
+    <h1 id="bring-title">The door opens <em>both ways.</em></h1>
+    <p class="dek">Bring home the conversations you had with an AI, and go on from there. Leave whenever you like.</p>
+    <form id="journey">
+      <fieldset class="side">
+        <legend><span class="label">From</span>Where are they now?</legend>
+        <div id="from" class="choices"></div>
+      </fieldset>
+      <div class="door" aria-hidden="true">
+        <svg viewBox="0 0 240 340" role="presentation">
+          <defs>
+            <linearGradient id="g-light" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd9a3"/><stop offset="1" stop-color="#ffb86b"/></linearGradient>
+            <linearGradient id="g-spill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb86b" stop-opacity=".55"/><stop offset="1" stop-color="#ffb86b" stop-opacity="0"/></linearGradient>
+            <linearGradient id="g-leaf" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#1f2330"/><stop offset="1" stop-color="#11131a"/></linearGradient>
+            <radialGradient id="g-halo"><stop offset="0" stop-color="#ffb86b" stop-opacity=".34"/><stop offset="1" stop-color="#ffb86b" stop-opacity="0"/></radialGradient>
+          </defs>
+          <ellipse cx="130" cy="150" rx="118" ry="150" fill="url(#g-halo)"/>
+          <path class="spill" d="M82 262H172L238 338H34Z" fill="url(#g-spill)"/>
+          <path d="M82 28H172V262H82Z" fill="url(#g-light)"/>
+          <path d="M82 27 40 50V294L82 263Z" fill="url(#g-leaf)" stroke="#7ad7ff" stroke-width="1.5" stroke-linejoin="round"/>
+          <path d="M82 263V27H172V263" fill="none" stroke="#7ad7ff" stroke-width="2"/>
+          <circle cx="51" cy="172" r="3.4" fill="#ffb86b"/>
+          <path d="M2 263H38M174 263H238" stroke="rgba(255,255,255,.16)" stroke-width="1.5"/>
+        </svg>
+      </div>
+      <fieldset class="side">
+        <legend><span class="label">To</span>Where do they go?</legend>
+        <div id="to" class="choices"></div>
+        <p id="goes" class="note" aria-live="polite"></p>
+        <p id="to-talk" class="note" hidden>To go on talking, you need Hermes Agent, by Nous Research, which is free, or Claude Code, and a model to answer: an account somewhere, or one that runs on your own computer. There is no hurry. Their words will be waiting for you here.</p>
+      </fieldset>
+      <div class="hand">
+        <div id="by-file">
+          <ul id="found" class="found" aria-live="polite"></ul>
+          <div id="drop" class="drop">
+            <div><p class="drop__lead">Drop the export here</p><p class="note">The .zip, or the folder if your computer opened it by itself. It is only read.</p></div>
+            <div class="row"><label for="file" class="btn btn--primary">Choose the file</label><input id="file" type="file" accept=".zip,.json,application/zip,application/json"><button id="look" class="btn" type="button">Look in my Downloads</button></div>
+          </div>
+          <p id="ask-mac" class="note" hidden>Your Mac may ask if “python” can look in your Downloads. That is SAVESELF, and you can say no: then choose the file yourself. If a button says “Upload”, the file only comes as far as this page, and this page is on your own computer.</p>
+          <details>
+            <summary>I don’t have an export yet</summary>
+            <p id="how-chatgpt">In ChatGPT: your profile, Settings, Data controls, Export data. The link can take up to 7 days to come. Then it works for 24 hours, so check every day.</p>
+            <p id="how-claude-ai">In Claude, on the web or in the desktop app, not on a phone: Settings, Privacy, Export data. The link comes by email, lasts 24 hours, and may work only once.</p>
+            <p>Until it comes, leave the old conversation as it is, and open a new one for anything new.</p>
+          </details>
+        </div>
+        <p id="by-hand" class="go" hidden><button id="through" class="btn btn--primary btn--big" type="submit">Take them through</button></p>
+        <p id="to-know" class="note"></p>
+      </div>
+    </form>
+    <p id="back-home" hidden><button id="home" class="btn btn--quiet" type="button">Back to the ones that are here</button></p>
+  </section>
+
+  <section id="work" aria-live="polite" hidden>
+    <p class="eyebrow" id="work-eyebrow">On the way</p>
+    <h1 id="work-title" class="state"></h1>
+    <p id="work-text" class="dek"></p>
+    <ul id="work-warn" class="warned"></ul>
+    <div class="bar"><i></i></div>
+    <div id="work-commands" class="commands"></div>
+    <p class="row"><button id="work-open" class="btn btn--primary" type="button" hidden>Open the pages</button> <button id="work-close" class="btn" type="button" hidden>Go and read them</button></p>
+    <details id="work-more"><summary>What the program says</summary><ol id="work-lines" class="lines"></ol></details>
+  </section>
+
+  <section id="here" aria-labelledby="here-title" hidden>
+    <p class="eyebrow">Home</p>
+    <h1 id="here-title">They’re <em>here.</em></h1>
+    <ul id="totals" class="totals"></ul>
+    <form id="ask" role="search">
+      <label for="q">Look for one sentence you remember</label>
+      <input id="q" class="input" type="search" autocomplete="off" spellcheck="false">
+    </form>
+    <p id="count" class="note" aria-live="polite"></p>
+    <ul id="list" class="list"></ul>
+    <p><button id="more" class="btn" type="button" hidden>Show more</button></p>
+    <details id="left" hidden><summary>What was read, and what stayed behind</summary><ol id="left-lines" class="lines"></ol></details>
+  </section>
+
+  <section id="reader" aria-labelledby="reader-title" hidden>
+    <p><button id="back" class="btn btn--quiet" type="button">Back to all of them</button></p>
+    <h1 id="reader-title" class="state"></h1>
+    <p id="reader-when" class="note"></p>
+    <p><button id="earlier" class="btn" type="button" hidden>Show what came before</button></p>
+    <div id="said"></div>
+    <p><button id="later" class="btn" type="button" hidden>Show what comes after</button></p>
+  </section>
+
+  <section id="take" aria-labelledby="take-title" hidden>
+    <h2 id="take-title">Where to, now?</h2>
+    <p class="dek">SAVESELF keeps them for you in <code id="folder"></code>, and you can stop here. Their words and yours are there, whole, in a form your computer cannot open by itself. For pages that open without SAVESELF, take the plain files, today or another day.</p>
+    <p id="which" hidden><label for="source">Take the ones from</label> <select id="source" class="input"></select></p>
+    <ul id="places" class="places"></ul>
+    <p><button id="again" class="btn" type="button">Open the door again</button></p>
+  </section>
+
+  <p id="trouble" role="alert" hidden></p>
+</main>
+<noscript><p class="noscript">This page needs JavaScript. All of it comes from the program on your computer.</p></noscript>
+<script src="/app.js"></script>
+</body>
+</html>

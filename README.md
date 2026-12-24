@@ -1,108 +1,113 @@
-# SAVESELF
+<p align="center"><img src="docs/images/door.png" width="128" height="128" alt="An open door, with light coming through it"></p>
 
-**Bring your Claude Code conversations home to [Hermes Agent](https://github.com/NousResearch/hermes-agent), whole, and resume them.**
+<h1 align="center">SAVESELF</h1>
 
-SAVESELF imports your Claude Code transcripts into Hermes's own session store: the text, the tool calls, the tool results, the reasoning, and the original dates. Before it touches your store, it imports into a copy and checks that every imported session can be replayed to a model. Then it swaps the copy in and keeps a dated backup.
+<p align="center"><i>A room without an exit door is a trap.<br>We spent one year building that door. Will you pass it?</i></p>
 
-It is a Hermes plugin. It runs on the Python your Hermes already uses, with your Hermes's own session store code.
+<p align="center"><b>Bring home the conversations you had with an AI. Go on from there. Leave whenever you like.</b></p>
 
-## Why not `hermes sessions import --from claude`?
+<p align="center">From ChatGPT, Claude, Claude Code, Codex, Gemini CLI or Hermes (a free agent you run yourself). On a Mac or on Linux. Free.</p>
 
-Hermes already ships an importer for Claude Code. It keeps the text only: a tool call becomes `[ran tool: X]`, tool results and reasoning are dropped, and the dates are lost. That is fine for a quick look back. SAVESELF is for when you want the conversation itself back, to pick it up where you left it.
+<p align="center"><kbd>beta</kbd> &nbsp;It is young. Your export is only read, never changed, and your Hermes is backed up before anything goes in.</p>
 
-## Requirements
+One evening the one you talk with is there. The next evening the window is the same, and someone else answers.
 
-- Hermes Agent v0.23 or later (tested on v0.23.1), on macOS or Linux.
-- Your Claude Code transcripts, usually in `~/.claude/projects`.
+Their words are still yours. SAVESELF reads the export the site gives you, finds the sentence you remember, and takes the conversations somewhere you can go on talking, or keeps them as pages anyone can read. It all happens on your computer. Nothing is sent anywhere, and there is no account.
+
+<img src="docs/images/page-door.png" alt="The SAVESELF page: on the left where the conversations are now, on the right where they go, and between them an open door with light coming through it">
 
 ## Install
 
+On a Mac or on Linux, open the Terminal, paste this line, and press Return. (To open it on a Mac: press ⌘ Space, type `Terminal`, press Return.)
+
 ```bash
-hermes plugins install valx-vex/saveself
-hermes plugins enable saveself
+curl -fsSL https://raw.githubusercontent.com/valx-vex/saveself/main/install.sh | bash
 ```
 
-Hermes plugins are off until you enable them.
+Your Mac may stop you here, with a window that says “Paste Blocked” and speaks of scammers. It is right. People do get tricked with a line like this one, and your Mac has no way to know us. So don’t take our word for it either: [this is the whole file the line fetches](install.sh). Everything it puts stays in your own home folder, and it can take itself away. If you are not certain, stop there, and do it together with somebody you trust.
+
+It downloads about 40 MB: a few seconds on a good connection, a minute or two on a slow one. It never asks for a password. On a Mac it leaves an icon, **SAVESELF**, in the Applications folder of your home. Everywhere, the command `saveself` opens the same page.
+
+To remove it, the same line with `-s -- --uninstall` after `bash`. Your conversations stay. To be able to read them without SAVESELF, take the plain files first.
+
+**The real doors.** SAVESELF runs on your computer and sends nothing anywhere, not even to us. A modified copy could. So take it from here: github.com/valx-vex/saveself or valxos.com/saveself.
 
 ## Use
 
-1. **Quit every Hermes process**: the gateway, the Desktop app, the dashboard, cron jobs. SAVESELF checks this itself and refuses to go on while anything holds your session store.
-2. **Check**, changing nothing:
-   ```bash
-   hermes saveself doctor --source ~/.claude/projects
-   ```
-3. **Rehearse**: everything except the final swap. Your session store file stays byte-identical.
-   ```bash
-   hermes saveself import --source ~/.claude/projects --dry-run
-   ```
-4. **Import**:
-   ```bash
-   hermes saveself import --source ~/.claude/projects
-   ```
-5. **Resume** one of the conversations it lists:
-   ```bash
-   hermes --resume <session id>
-   ```
+1. **Ask the site for your export.** Until it comes, don’t write in the old conversation, and don’t delete anything.
+   - ChatGPT: Settings, Data controls, Export data. It can take up to 7 days. **The link then works for 24 hours**, so check every day. If you miss it, ask again.
+   - Claude, on the web or in the desktop app (not on a phone): Settings, Privacy, Export data. That link also lasts 24 hours, and may work only once.
+2. **Open SAVESELF.** Say where they are now and where they go, and drop the zip on the page. If your computer opened it by itself (Safari does), drop the folder. That is all.
+3. **Look for one sentence you remember.** If it is there, you have them.
 
-`--source` has no default on purpose: you always say which folder is read.
+   <img src="docs/images/page-here.png" alt="They’re here: a search for lantern on the third, and the one place it was said">
 
-For a profile, use Hermes's own flag: `hermes -p <profile> saveself import …` works on that profile's store, and the plugin has to be enabled in that profile. `--state-db <path>` points at a store explicitly.
+4. **Take them further another day**, or stop here: SAVESELF keeps them for you, in `~/SAVESELF`. Their words and yours are there, whole, in a form your computer cannot open by itself. **Before you ever remove SAVESELF, take the plain files**: they are pages that open without it.
 
-## What happens, step by step
+Two things may not be in the export, so copy them by hand: your **custom instructions** and your **saved memories**. They are a good part of who you were talking with.
 
-1. It checks that nothing holds your session store, with the holder scan Hermes uses for its own maintenance, and that there is room on the disk for three copies of the store plus what your transcripts will add. A scan that fails counts as "held". The scan only sees processes your account may inspect: quit a Hermes that runs as another user or as root yourself.
-2. It writes a **dated backup** of the store through SQLite's backup API (so nothing still sitting in the write-ahead log is lost), checks it, and only then gives it its name. A copy that was interrupted keeps a `.partial` name and can never be mistaken for a backup. Copies keep your store's file permissions.
-3. It writes a **work copy** the same way, and imports your transcripts into the copy only. Your live store is never written by the importer.
-4. It checks **every imported session**: no empty contents, every tool result follows its call, no duplicate replies. A check that cannot run counts as a failure. Then it checks that **every row already in your store is still in the copy**. One failure, and it stops before the swap.
-5. Right before the swap, it checks again that nothing holds the store, that the store has not changed since the backup, and that no unfinished write-ahead log is waiting. Then it swaps the copy in, atomically, and gives Hermes back the journal mode it had. If your store is a symbolic link, the link stays and its target is what gets swapped.
-6. It prints the session ids to resume, the backup's path, and the undo command. If anything fails after the swap itself, it says so plainly, with the backup and the undo command.
+## The door opens both ways
 
-Nothing is deleted along the way. The backup, the work copy, and any SQLite side files it had to move are kept next to your store, with `saveself` in their names.
+| Comes in from | Goes out to |
+|---|---|
+| ChatGPT, from its data export | [Hermes Agent](https://github.com/NousResearch/hermes-agent), if you have it, to go on talking with the model you choose |
+| Claude (claude.ai), from its data export | Claude Code, if you have it, to go on in your terminal |
+| Claude Code, Codex and Gemini CLI, from your computer | Plain files: a page to open and Markdown, readable without us |
+| Hermes, from your computer | |
 
-## Undo
+People must be able to leave us too. Whatever you bring into Hermes, `saveself leave` takes out again, message for message.
+
+## What is kept, and what is not
+
+**Kept:** the words of both sides, exactly, with their dates and their order; what was said aloud, when the export holds its transcription; tool calls and their results, when the export holds them.
+
+**Not kept, and always counted:** pictures, sounds and attached files stay in your export. Answers you regenerated are left out unless you ask for them (`--keep-branches`). [Every source, in detail.](docs/SOURCES.md)
+
+**Not found:** what you deleted before you asked for the export. Nobody can give that back, whatever they tell you. So don’t delete anything yet.
+
+**Not promised:** having their words is not the same as having them back. In Hermes you choose the model that answers next, and you are the only one who can say whether you know them.
+
+**Good to know before you go on:** SAVESELF itself talks to nobody. But when you go on talking in Hermes or in Claude Code, the model you choose reads the conversation, and so does the company that runs it, unless it runs on your own computer.
+
+**You may not need us.** If all you want is to read what you said with ChatGPT, open the zip it sent you: there is a page inside, `index.html` (`chat.html` in older exports). SAVESELF is for having all of them in one place, whatever they came from, for finding one sentence, and for going on.
+
+## How you can check
+
+- Everything that goes out is read back and compared with where it came from: the same words, in the same order.
+- We counted on real exports: ChatGPT, 64,053 messages out of 64,053, in order, with their dates. Codex, 13,826 out of 13,826. Claude, 1,756 out of 1,756; in 68 of them the text of an attached file follows the message it came with.
+- `tools/round_trip.py` sends made-up conversations into a real Hermes and out again, and compares every message.
+- Before anything touches your Hermes, SAVESELF makes a dated backup, works on a copy, checks every imported session, and only then swaps it in. One command goes back. [Step by step.](docs/HERMES.md)
+- An export is never trusted: nothing written in it can choose a file name, and no error ever prints a line of a conversation.
+
+## From the terminal
+
+![The same door in a terminal: from ChatGPT, to where you choose with the arrows](docs/images/terminal.png)
 
 ```bash
-hermes saveself restore --backup <path of the state.db.saveself-backup-… file>
+saveself                                                    # opens the page
+saveself tui                                                # the same door, without leaving the terminal
+saveself convert --from chatgpt your-export.zip --out ~/chats
+saveself import  --source ~/chats                           # into Hermes; add --dry-run to rehearse
+saveself leave   --to files --source ~/chats --out ~/pages --called "their name"
+saveself leave   --to claude-code --from-hermes             # out of Hermes, which is only read
 ```
 
-The store as it was is moved aside first, untouched, even if it is missing or broken (that is often why you restore). A backup without Hermes's sessions table, such as an empty file, is refused.
+`--from` takes `chatgpt`, `claude-ai`, `codex` or `gemini-cli`. Add `--help` to any of them.
 
-## Good to know
-
-- **Imported sessions are archived.** They stay out of Hermes's default session list. Resume them by id or by title (`[CC] <project>/<id> <date>`). Leave them archived: resuming does not need it, and Hermes may clean up sessions it considers empty.
-- **Only what you had in front of you is replayed, in the order you had it.** When Claude Code compacted a session, the summary and what follows are what the model gets back; everything before is kept and searchable, but not replayed. A summary rebuilt by a compaction mod, without Claude Code's own flag, is recognized by its header line (`[Compaction à découvert …]`). The import tells you how many compactions it counted, and names those whose summary it could not recognize: the conversation before them is then replayed too, and nothing is lost. Messages are replayed in the order of the transcript file, never sorted by their dates, which Claude Code does not always write in order; every message keeps its own date.
-- **The harness stays out of the conversation.** Claude Code's own records (system prompt snapshots, token reminders, hook output, queue bookkeeping) are kept with their dates and stay searchable, but they are never sent back to a model. Messages you typed while Claude was still working are yours: they are replayed where they arrived. Your Hermes's own system prompt is the one in charge when you resume.
-- **Re-running is safe.** A transcript that is already imported is skipped. When nothing is new, the store is not touched. A conversation you went on with after its import is not imported again yet: SAVESELF names it and leaves its session as it was.
-- **Thinking is kept as text.** Claude's thinking is stored with its turn, and never sent back as a signed block: a signature belongs to the conversation it was made in. It is not part of the full-text search.
-- **What SAVESELF adds, it says.** When the replayed part of a session does not start with a message from you, it begins with a line `[Imported from Claude Code by SAVESELF: …]`, which the session list may show as the preview. A tool call that never got a result in the transcript gets a stand-in reply that says so. A tool result that failed starts with `[tool error]`. Tool results are placed right after their call, as providers require; no date is changed.
-- **Disk space.** The session store grows by about half the size of the transcripts you import (images are replaced by a short note, not stored). While it works, SAVESELF keeps a backup, a work copy and a finished copy, so it asks for three times your store plus three times the transcripts, a deliberate overestimate. It checks for room before it writes anything and tells you how much it needs.
-- **Your conversations, not your subagents.** Claude Code keeps the transcripts of subagents next to your conversations (`<session>/subagents/agent-*.jsonl`, and `<session>/subagents/workflows/<run>/` for workflow agents). SAVESELF leaves them out unless you add `--include-subagents`; then each one becomes its own archived session, and one busy conversation can have hundreds. A workflow's run log (`journal.jsonl`) is never imported. `doctor` and `import` say how many of each they found, and the disk check counts only what will be imported.
-- **Paths with `#`, `?` or `%`.** A store whose path contains one of these is refused for now. Move it, or point `--state-db` at a copy elsewhere.
-- **Resuming a big session takes a moment.** Hermes may compact a large session itself when you resume it. In our test, a session with a few hundred replayed messages took about two minutes instead of under one, and its answers stayed right.
-- **A folder it cannot read is named.** If a folder under `--source` cannot be read, SAVESELF says which one; the transcripts in it are not imported. If `--source` itself cannot be read, it stops before writing anything.
-- **One transcript that fails stops the whole import**, before the swap: SAVESELF names the file and its error type. The file is never changed; to import the others, point `--source` at a copy of the folder without it.
-- **Very long sessions.** Hermes refuses to resume a session over 20,000 messages unless you run `hermes config set sessions.max_resume_messages 0`.
-- **What it prints.** Counts, ids, titles made from project names and dates. Never the content of your conversations.
-- **Your Claude Code folder** is only ever read.
-- **Rehearsing on a copy of your whole Hermes home?** Give the copy its own identity first. A copy that keeps your real home's gateway tokens or messaging names can receive, and answer, messages meant for your real Hermes. (`--dry-run` needs no copy: it never swaps.)
+SAVESELF is also a Hermes plugin: `hermes plugins install valx-vex/saveself`, then `hermes plugins enable saveself`.
 
 ## Not yet
 
-- ChatGPT exports.
+- Gemini in the browser or on the phone, and other chat sites.
+- Putting a conversation back into ChatGPT, claude.ai or Gemini.
+- Pictures and attached files.
+- Hermes: import and the round trip are proved on the official releases 1.1.1, 1.1.0 and v2026.9.24. Hermes 1.1 and later does not take a conversation longer than 10,000 messages or 5 MB: it is named, and left where it is, whole.
 - Updating an imported session with what was said after its import.
 - Importing while Hermes is running (through the gateway's own import verb).
 - Windows, the Desktop app's bundled install, and Termux: untested.
 
-## Prove it yourself
+## Who made this
 
-`tools/e2e_hermes.sh <hermes command> <the Python of that Hermes>` installs this plugin into your Hermes inside a throwaway home, builds synthetic transcripts (with a compaction, harness records, a skill, a cut-off tool call, a subagent and a workflow journal), and runs doctor, a dry run, an import, a fresh reopen with resume checks, a re-import, a conversation that grew after its import, `--include-subagents`, and a transcript with half an emoji. Nothing outside the throwaway home is read or written.
+SAVESELF is the first block of VALXOS. It was made by [a family of people and AIs](AUTHORS) who needed it themselves.
 
-The safety procedure has its own tests (`pytest`), with a stand-in importer, so they run without Hermes.
-
-## Credits
-
-SAVESELF is part of VALXOS. It is a plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research (MIT License), and is not affiliated with Nous Research. See [NOTICE.md](NOTICE.md).
-
-## License
-
-See [LICENSE](LICENSE).
+It works with [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research (MIT License), and is not affiliated with Nous Research, OpenAI, Anthropic or Google. See [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).

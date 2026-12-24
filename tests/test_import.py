@@ -37,13 +37,21 @@ def test_dry_run_leaves_the_live_store_byte_identical(house):
     assert len(leftovers(house, "work")) == 1
 
 
-def test_running_hermes_stops_before_any_copy(house, monkeypatch):
+def test_a_holder_of_the_store_stops_before_any_copy(house, monkeypatch):
+    monkeypatch.setattr(hermes, "open_file_holders", lambda path: ([(123, "hermes", "state.db")], []))
+    assert run(house) == 2
+    assert leftovers(house, "backup") == []
+
+
+def test_running_hermes_stops_before_any_copy_without_psutil(house, monkeypatch):
+    monkeypatch.setattr(hermes, "open_file_holders", lambda path: None)
     monkeypatch.setattr(hermes, "running_hermes", lambda: ["123 hermes chat"])
     assert run(house) == 2
     assert leftovers(house, "backup") == []
 
 
 def test_an_impossible_process_check_is_not_a_pass(house, monkeypatch):
+    monkeypatch.setattr(hermes, "open_file_holders", lambda path: None)
     monkeypatch.setattr(hermes, "running_hermes", lambda: None)
     assert run(house) == 2
     assert leftovers(house, "backup") == []
@@ -170,6 +178,15 @@ def test_include_subagents_brings_them_and_never_a_journal(house, capsys):
     assert "no conversation in it: 1" in out
 
 
+def test_a_conversation_too_long_for_this_hermes_is_named_and_keeps_nobody_out(house, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_TOO_LONG", "1")
+    assert run(house) == 0
+    assert sessions(house["live"]) == ["imported_bbbb2222", "native_1"]
+    out = capsys.readouterr().out
+    assert "[WARN] 1 conversation(s) are longer than what this version of Hermes accepts" in out
+    assert "aaaa1111.jsonl (12000 messages)" in out and "NOT imported" in out
+
+
 def test_room_counts_subagents_only_when_they_are_brought(house, monkeypatch):
     _with_subagents(house)
     seen = []
@@ -247,3 +264,20 @@ def test_no_note_when_every_boundary_counted(house, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "compaction boundaries: 2 counted, 0 not counted" in out
     assert "had no summary" not in out
+
+
+def test_a_hermes_still_running_says_how_to_stop_it_in_one_line(house, capsys, monkeypatch):
+    """The page shows the lines that carry a word in brackets: everything a person needs has to be in that one."""
+    monkeypatch.setattr(hermes, "open_file_holders", lambda path: ([(42, "python3.14", "state.db")], []))
+    assert run(house) == 2
+    stop = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("[STOP]"))
+    assert "hermes gateway stop" in stop and "PID 42 (python3.14)" in stop and "new Terminal window" in stop
+
+
+def test_a_second_time_every_conversation_still_has_its_line(house, capsys):
+    assert run(house) == 0
+    capsys.readouterr()
+    assert run(house) == 0
+    out = capsys.readouterr().out
+    assert "nothing new to import" in out
+    assert "hermes --resume imported_aaaa1111" in out and "hermes --resume imported_bbbb2222" in out

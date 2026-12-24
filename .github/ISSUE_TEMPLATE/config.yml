@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: I found a security problem
+    url: https://github.com/valx-vex/saveself/security/advisories/new
+    about: Tell us in private first, please.

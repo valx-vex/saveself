@@ -1,4 +1,4 @@
-"""SAVESELF as a Hermes plugin: adds `hermes saveself doctor | import | restore`."""
+"""SAVESELF as a Hermes plugin: adds `hermes saveself doctor | import | restore | convert`."""
 
 
 def _setup(parser):
@@ -8,9 +8,16 @@ def _setup(parser):
 
 
 def _handle(args):
+    import sys
+
     from .saveself_core.cli import dispatch
 
-    return dispatch(args)
+    code = dispatch(args)
+    # Some Hermes versions (0.18) call a plugin command and drop its return value. Leave with
+    # the code ourselves, so a stop (2) or a failed import (3) never reaches the shell as success.
+    if isinstance(code, int) and code != 0:
+        sys.exit(code)
+    return code
 
 
 def register(ctx):

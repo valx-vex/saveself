@@ -1,0 +1,41 @@
+name: It did not work
+description: No need to know computers. Half an answer is fine, and "I don't know" is an answer.
+title: "It did not work: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        First, so that you can breathe: SAVESELF never changes the file the site sent you. Keep it, and nothing is lost.
+
+        Anybody can read this page. So please, none of your conversation here, and not their name either.
+  - type: textarea
+    id: wanted
+    attributes:
+      label: What were you trying to do?
+      placeholder: I wanted to find what we said last winter.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: And what happened?
+      description: If the screen said something, copy it as it was.
+      placeholder: I dropped the file on the page, and nothing moved.
+    validations:
+      required: true
+  - type: dropdown
+    id: from
+    attributes:
+      label: Where were they?
+      options: [ChatGPT, Claude, Claude Code, Codex, Gemini CLI, Hermes, Somewhere else, "I don't know"]
+  - type: dropdown
+    id: computer
+    attributes:
+      label: What computer is it?
+      options: [A Mac, Linux, "Windows (we have not tried it, tell us anyway)", "I don't know"]
+  - type: input
+    id: deadline
+    attributes:
+      label: Is there a date that worries you?
+      description: A link that stops working, an account that closes, someone who leaves. We read those first.
+      placeholder: My link stops tomorrow at noon.

@@ -8,8 +8,12 @@ rows = db.list_sessions_rich(limit=50, include_archived=True)
 print("sessions:", sorted((r["id"], r.get("source"), r.get("archived")) for r in rows))
 for r in rows:
     if r.get("source") == "claude_code_import":
-        model_hist, disp = db.get_resume_conversations(r["id"])
-        print("resume", r["id"], "model msgs", len(model_hist), "| assert_resume_safe", db.assert_resume_safe(r["id"]),
+        if hasattr(db, "get_resume_conversations"):  # Hermes 0.23+
+            model_hist, disp = db.get_resume_conversations(r["id"])
+        else:  # an older Hermes (0.18): the active rows, as the gateway restores them
+            model_hist = db.get_messages_as_conversation(r["id"])
+        safe = db.assert_resume_safe(r["id"]) if hasattr(db, "assert_resume_safe") else "n/a (older Hermes)"
+        print("resume", r["id"], "model msgs", len(model_hist), "| assert_resume_safe", safe,
               "| roles", [m.get("role") for m in model_hist])
 db.close()
 c = sqlite3.connect(home / "state.db")

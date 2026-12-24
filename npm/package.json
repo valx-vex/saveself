@@ -1,0 +1,14 @@
+{
+  "name": "saveself",
+  "version": "0.2.0",
+  "description": "Bring home the conversations you had with an AI. Go on from there. Leave whenever you like.",
+  "homepage": "https://github.com/valx-vex/saveself",
+  "repository": { "type": "git", "url": "git+https://github.com/valx-vex/saveself.git" },
+  "license": "MIT",
+  "bin": { "saveself": "bin/saveself.js" },
+  "files": ["bin", "install.sh", "README.md"],
+  "os": ["darwin", "linux"],
+  "engines": { "node": ">=18" },
+  "keywords": ["chatgpt", "claude", "gemini", "codex", "hermes", "export", "conversations", "backup"],
+  "scripts": { "prepack": "cp ../install.sh install.sh" }
+}

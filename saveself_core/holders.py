@@ -2,8 +2,9 @@
 
 Inside Hermes (the plugin), the upstream holder scan answers, the same one
 Hermes's own maintenance commands use; it fails closed when its scan is
-incomplete. Elsewhere (an older Hermes, or the standalone command), a process
-list check stands in for it.
+incomplete. Elsewhere (an older Hermes, or the standalone command), the open
+files of each process show who holds the store; without psutil, a process
+list stands in.
 """
 from __future__ import annotations
 
@@ -27,6 +28,16 @@ def check(db_path: Path) -> Tuple[Optional[bool], List[str], str]:
     try:
         from hermes_state_holders import foreign_state_db_holders
     except Exception:  # noqa: BLE001 - an older Hermes, or not running inside Hermes at all
+        # Who has this very file open: precise, so another Hermes house running elsewhere on
+        # the machine does not block the import. Falls back to the process list without psutil.
+        scan = hermes.open_file_holders(db_path)
+        if scan is not None:
+            held_by, unclear = scan
+            if held_by:
+                return True, [f"PID {pid} ({name}): {fname}" for pid, name, fname in held_by], "open files"
+            if unclear:
+                return None, [f"incomplete scan: {name} could not be inspected" for name in unclear], "open files"
+            return False, [], "open files"
         found = hermes.running_hermes()
         if found is None:
             return None, [], "process list (could not run)"
