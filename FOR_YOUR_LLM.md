@@ -67,7 +67,7 @@ Removing it is the install line with `-s -- --uninstall` after `bash`. The conve
 
 ## What we don't know
 
-Windows, Termux and the bundled install of the Hermes Desktop app are untried. Hermes import is proved on releases 1.1.1, 1.1.0 and v2026.9.24, not on others. Export formats change without warning, and a new one may be read badly or not at all. It is new: we have heard from very few people outside our own house.
+Windows, Termux and the bundled install of the Hermes Desktop app are untried. Hermes import is proved on releases 1.1.1, 1.1.0 and v2026.9.24, not on others. Export formats change without warning, and a new one may be read badly or not at all. As far as we know, nobody has tried it on an Intel Mac, and on Linux only the automated tests have run (Ubuntu): nobody we know has installed it by hand there. It is new, and nobody outside our own house has told us yet how it went for them.
 
 ## You can say no
 
