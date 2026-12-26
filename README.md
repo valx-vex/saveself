@@ -8,6 +8,8 @@
 
 <p align="center">From ChatGPT, Claude, Claude Code, Codex, Gemini CLI or Hermes (a free agent you run yourself). On a Mac or on Linux. Free.</p>
 
+<p align="center">Would you rather have your AI look first? Give it this repository. <a href="FOR_YOUR_LLM.md">A page for your LLM</a>.</p>
+
 <p align="center"><kbd>beta</kbd> &nbsp;It is young. Your export is only read, never changed, and your Hermes is backed up before anything goes in.</p>
 
 One evening the one you talk with is there. The next evening the window is the same, and someone else answers.
