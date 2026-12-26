@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Uninstalling after only opening the page no longer speaks of conversations: there are none.
+
 ## 0.2.0 (beta)
 
 - **A page you can click.** `saveself` opens it in your browser, on your own computer: say where they are now and where they go, drop the export, look for one sentence you remember.

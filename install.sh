@@ -61,7 +61,8 @@ uninstall() {
   if [ -d "$ROOT" ] && ! rmdir "$ROOT" 2>/dev/null; then line "I left $ROOT in place: there are files in it that this script did not make."; fi
   line "Done. Your conversations, your exports and Hermes were not touched."
   # Where the conversations are, said by name and only when the place exists. Nothing in them is opened.
-  if [ -d "$HOME/SAVESELF" ]; then
+  # A page that was only opened leaves a folder with nothing of anybody in it (hidden files only): say nothing of it.
+  if [ -d "$HOME/SAVESELF" ] && [ -n "$(ls "$HOME/SAVESELF" 2>/dev/null)" ]; then
     line "Your conversations are here:  $HOME/SAVESELF"
     pages=""
     for f in "$HOME"/SAVESELF/files/*/index.html; do

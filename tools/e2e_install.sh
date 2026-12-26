@@ -33,6 +33,7 @@ grep -qF "$h/SAVESELF/files/chatgpt/index.html" "$h.log" && grep -qF "$h/SAVESEL
 last; ok $? "and it is still the last thing the second time"
 h="$W/bare"; mkdir "$h"; run "$h" && [ -s "$h/.zprofile" ] && run "$h" --uninstall && [ ! -e "$h/.zprofile" ] && [ ! -e "$h/.saveself" ]; ok $? "a home with no profile gets none left behind"
 ! grep -qE "/SAVESELF$|saved-conversations|state.db" "$h.log"; ok $? "names no place that does not exist"
+h="$W/looked"; mkdir "$h"; run "$h" && mkdir "$h/SAVESELF" && echo {} > "$h/SAVESELF/.open.json" && run "$h" --uninstall && ! grep -qE "Not a word|conversations are here" "$h.log"; ok $? "a page only opened: no words are spoken of, there are none"
 h="$W/linked"; mkdir -p "$h/.saveself" "$W/elsewhere"; echo keep > "$W/elsewhere/keep"; ln -s "$W/elsewhere" "$h/.saveself/app.previous"; run "$h" && run "$h" --uninstall; [ "$(cat "$W/elsewhere/keep")" = keep ]; ok $? "a link out of its folder is never followed to delete"
 h="$W/hermes"; mkdir -p "$h/.local/bin"; printf '#!/bin/sh\n' > "$h/.local/bin/hermes"; chmod 755 "$h/.local/bin/hermes"; run "$h" && ! grep -q "isn't on this computer" "$h.log"; ok $? "a Hermes just installed is seen, even in the same Terminal"
 h="$W/taken"; mkdir -p "$h/.local/bin"; echo theirs > "$h/.local/bin/saveself"; run "$h"; [ $? = 1 ] && [ "$(cat "$h/.local/bin/saveself")" = theirs ] && [ ! -e "$h/.zprofile" ]; ok $? "somebody else's saveself is left alone"
